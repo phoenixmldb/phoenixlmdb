@@ -1,0 +1,105 @@
+using Microsoft.Win32.SafeHandles;
+
+namespace PhoenixKv.Tree;
+
+/// <summary>
+/// File-backed page store using positional I/O and a small LRU cache. Every page is checksum-verified
+/// when it is read from disk. Pages are not memory-mapped, so an I/O error surfaces as an exception
+/// instead of crashing the process.
+/// </summary>
+public sealed class FilePageStore : IPageWriter, IDisposable
+{
+    private readonly SafeFileHandle _handle;
+    private readonly int _capacity;
+    private readonly Lock _gate = new();
+    private readonly Dictionary<long, LinkedListNode<(long Page, byte[] Data)>> _cache = [];
+    private readonly LinkedList<(long Page, byte[] Data)> _lru = new();
+    private long _pageCount;
+
+    public FilePageStore(string path, int pageSize = 4096, int cachePages = 256)
+    {
+        PageFormat.ValidatePageSize(pageSize);
+        ArgumentOutOfRangeException.ThrowIfLessThan(cachePages, 1);
+        PageSize = pageSize;
+        _capacity = cachePages;
+        _handle = File.OpenHandle(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read);
+        var length = RandomAccess.GetLength(_handle);
+        if (length % pageSize != 0)
+            throw new InvalidDataException($"File length {length} is not a multiple of the {pageSize}-byte page size.");
+        _pageCount = length / pageSize;
+    }
+
+    public int PageSize { get; }
+
+    public long PageCount
+    {
+        get
+        {
+            lock (_gate)
+                return _pageCount;
+        }
+    }
+
+    public long Allocate()
+    {
+        lock (_gate)
+            return _pageCount++;
+    }
+
+    public void WritePage(long pageNumber, ReadOnlySpan<byte> page)
+    {
+        if (page.Length != PageSize)
+            throw new ArgumentException("Page has the wrong size.", nameof(page));
+
+        lock (_gate)
+        {
+            if (pageNumber < 0 || pageNumber >= _pageCount)
+                throw new ArgumentOutOfRangeException(nameof(pageNumber));
+            RandomAccess.Write(_handle, page, pageNumber * PageSize);
+            if (_cache.Remove(pageNumber, out var node))
+                _lru.Remove(node);
+        }
+    }
+
+    public ReadOnlyMemory<byte> ReadPage(long pageNumber)
+    {
+        lock (_gate)
+        {
+            if (pageNumber < 0 || pageNumber >= _pageCount)
+                throw new ArgumentOutOfRangeException(nameof(pageNumber));
+
+            if (_cache.TryGetValue(pageNumber, out var hit))
+            {
+                _lru.Remove(hit);
+                _lru.AddFirst(hit);
+                return hit.Value.Data;
+            }
+
+            var data = new byte[PageSize];
+            var filled = 0;
+            while (filled < data.Length)
+            {
+                var read = RandomAccess.Read(_handle, data.AsSpan(filled), (pageNumber * PageSize) + filled);
+                if (read == 0)
+                    throw new EndOfStreamException($"Page {pageNumber} is incomplete on disk.");
+                filled += read;
+            }
+
+            if (!PageFormat.Verify(data))
+                throw new InvalidDataException($"Page {pageNumber} fails its checksum.");
+
+            _cache[pageNumber] = _lru.AddFirst((pageNumber, data));
+            if (_cache.Count > _capacity)
+            {
+                _cache.Remove(_lru.Last!.Value.Page);
+                _lru.RemoveLast();
+            }
+
+            return data;
+        }
+    }
+
+    public void Flush() => RandomAccess.FlushToDisk(_handle);
+
+    public void Dispose() => _handle.Dispose();
+}

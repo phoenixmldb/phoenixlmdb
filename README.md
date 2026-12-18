@@ -20,6 +20,8 @@ behind PhoenixmlDb's storage layer.
 |---|---|
 | `src/PhoenixKv` | The engine contract (`IKvEngine`, `IKvTransaction`, `IKvCursor`) and, later, the engine |
 | `src/PhoenixKv.Raft` | Managed Raft log and hard state (term/vote): CRC-framed append-only files, fsync before return, torn-tail recovery |
+| `src/PhoenixKv/Tree` | Page format, page stores (memory, file+LRU), immutable bulk builder, B+tree reader and cursor |
+| `tests/PhoenixKv.Tests` | Tree tests: reference-cursor differential, overflow values, multi-level trees, file corruption |
 | `tests/PhoenixKv.Raft.Tests` | Crash-cut (every byte offset), corruption, and randomized model tests for the Raft log |
 | `tests/PhoenixKv.Conformance` | Contract tests and the differential fuzzer |
 | `tests/.../Engines/Model*` | Naive in-memory reference engine (executable spec) |

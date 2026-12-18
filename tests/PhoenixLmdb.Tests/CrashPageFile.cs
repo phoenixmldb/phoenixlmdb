@@ -31,6 +31,9 @@ internal sealed class CrashPageFile : IPageFile
 
     public bool Crashed => _crashed;
 
+    /// <summary>How many calls to <see cref="Truncate"/> actually removed pages.</summary>
+    public int Truncations { get; private set; }
+
     public long PageCount => Math.Max(
         _durable.Count == 0 ? 0 : _durable.Keys.Max() + 1,
         _buffered.Count == 0 ? 0 : _buffered.Max(b => b.Page) + 1);
@@ -68,6 +71,21 @@ internal sealed class CrashPageFile : IPageFile
         foreach (var (page, data) in _buffered)
             _durable[page] = data;
         _buffered.Clear();
+    }
+
+    /// <summary>Shrinks the file; the crash can land before the file is cut, in which case nothing changes.</summary>
+    public void Truncate(long pageCount)
+    {
+        EnsureRunning();
+        if (Tick())
+            return;
+
+        var cut = _durable.Keys.Where(k => k >= pageCount).ToList();
+        if (cut.Count > 0)
+            Truncations++;
+        foreach (var page in cut)
+            _durable.Remove(page);
+        _buffered.RemoveAll(b => b.Page >= pageCount);
     }
 
     public void Dispose()

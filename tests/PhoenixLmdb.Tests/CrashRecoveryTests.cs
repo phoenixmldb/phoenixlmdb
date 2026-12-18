@@ -104,10 +104,59 @@ public sealed class CrashRecoveryTests
         return mirror.Describe();
     }
 
+    /// <summary>
+    /// Early transactions grow both databases across many pages; later ones delete most of them, so merging,
+    /// page reuse, free-list placement and file truncation all happen under the crash.
+    /// </summary>
+    private static Mirror RunShrinkingTransaction(Random rng, int index, ManagedKvEngine engine, IKvDatabase plain, IKvDatabase dups, Mirror current, out IKvTransaction tx)
+    {
+        var next = current.Clone();
+        tx = engine.BeginTransaction(KvTransactionMode.Write);
+        if (index < 3)
+        {
+            for (var i = 0; i < 350; i++)
+            {
+                var key = BitConverter.GetBytes(rng.Next(2000));
+                var value = new byte[rng.Next(40, 160)];
+                rng.NextBytes(value);
+                tx.Put(plain, key, value);
+                next.Plain[key] = value;
+                var dupValue = new byte[rng.Next(4, 20)];
+                rng.NextBytes(dupValue);
+                var dupKey = BitConverter.GetBytes(rng.Next(700));
+                tx.Put(dups, dupKey, dupValue);
+                next.Dups.Add((dupKey, dupValue));
+            }
+        }
+        else
+        {
+            foreach (var key in next.Plain.Keys.Where(_ => rng.Next(100) < 60).ToList())
+            {
+                tx.Delete(plain, key);
+                next.Plain.Remove(key);
+            }
+
+            foreach (var key in next.Dups.Select(e => e.Key).Distinct(new BytesEquality()).Where(_ => rng.Next(100) < 60).ToList())
+            {
+                tx.Delete(dups, key);
+                next.Dups.RemoveWhere(e => e.Key.AsSpan().SequenceEqual(key));
+            }
+        }
+
+        return next;
+    }
+
+    private sealed class BytesEquality : IEqualityComparer<byte[]>
+    {
+        public bool Equals(byte[]? x, byte[]? y) => x.AsSpan().SequenceEqual(y);
+
+        public int GetHashCode(byte[] obj) => BitConverter.ToInt32(obj, 0);
+    }
+
     private sealed record Outcome(CrashPageFile File, string Committed, string? InFlight, int Operations);
 
     /// <summary>Runs the workload until the file crashes (or finishes) and reports what the file and mirror looked like.</summary>
-    private static Outcome RunUntilCrash(int seed, int transactions, int crashAt, int settleSeed)
+    private static Outcome RunUntilCrash(int seed, int transactions, int crashAt, int settleSeed, bool shrinking = false)
     {
         var file = new CrashPageFile(4096, crashAt, settleSeed);
         var rng = new Random(seed);
@@ -120,7 +169,10 @@ public sealed class CrashRecoveryTests
             var dups = engine.OpenDatabase("dups", DupOptions);
             for (var i = 0; i < transactions; i++)
             {
-                var next = RunTransaction(rng, engine, plain, dups, committed, out var tx);
+                IKvTransaction tx;
+                var next = shrinking
+                    ? RunShrinkingTransaction(rng, i, engine, plain, dups, committed, out tx)
+                    : RunTransaction(rng, engine, plain, dups, committed, out tx);
                 inFlight = next.Describe();
                 tx.Commit();
                 tx.Dispose();
@@ -167,6 +219,47 @@ public sealed class CrashRecoveryTests
                 for (var i = 0; i < 3; i++)
                 {
                     mirror = RunTransaction(rng, engine, plain, dups, mirror, out var tx);
+                    tx.Commit();
+                    tx.Dispose();
+                    Assert.True(mirror.Describe() == Describe(engine, plain, dups), context + $": follow-up transaction {i} diverged");
+                }
+            }
+        }
+    }
+
+    [Fact]
+    public void Crashing_while_a_grown_file_shrinks_recovers_a_committed_state_and_stays_usable()
+    {
+        const int Seed = 5;
+        const int Transactions = 9;
+        var baseline = RunUntilCrash(Seed, Transactions, int.MaxValue, 0, shrinking: true);
+        var total = baseline.Operations;
+        Assert.True(baseline.File.Truncations > 0, "the workload never truncated the file");
+        Assert.True(total > 150, $"workload only performed {total} operations");
+
+        // Every operation in the later (shrinking) transactions, a sample of the growth phase.
+        var stride = Math.Max(1, total / 400);
+        for (var crashAt = 1; crashAt <= total; crashAt += crashAt > total * 2 / 3 ? 1 : stride)
+        {
+            for (var settle = 1; settle <= 2; settle++)
+            {
+                var context = $"shrinking workload: crash at operation {crashAt}/{total}, settle seed {settle}";
+                var outcome = RunUntilCrash(Seed, Transactions, crashAt, settle, shrinking: true);
+                Assert.True(outcome.File.Crashed, context + ": expected a crash");
+
+                using var engine = new ManagedKvEngine(outcome.File.Reopen());
+                var plain = engine.OpenDatabase("plain");
+                var dups = engine.OpenDatabase("dups", DupOptions);
+                var recovered = Describe(engine, plain, dups);
+                Assert.True(
+                    recovered == outcome.Committed || recovered == outcome.InFlight,
+                    context + ": recovered state is neither the last commit nor the in-flight one");
+
+                var mirror = Parse(recovered);
+                var rng = new Random(crashAt);
+                for (var i = 0; i < 3; i++)
+                {
+                    mirror = RunShrinkingTransaction(rng, 3, engine, plain, dups, mirror, out var tx);
                     tx.Commit();
                     tx.Dispose();
                     Assert.True(mirror.Describe() == Describe(engine, plain, dups), context + $": follow-up transaction {i} diverged");

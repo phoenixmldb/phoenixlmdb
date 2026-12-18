@@ -97,6 +97,41 @@ public sealed class CrossProcessTests : IDisposable
     }
 
     [Fact]
+    public void Reader_processes_only_ever_see_consistent_snapshots_while_the_writer_grows_and_shrinks_the_data()
+    {
+        using var engine = ManagedKvEngine.Open(DataPath);
+        var db = engine.OpenDatabase("d");
+        Write(engine, db, 1);
+
+        var readers = new[] { Start("stress 4000"), Start("stress 4000"), Start("stress 4000") };
+        var deadline = Environment.TickCount64 + 4000;
+        long generation = 1;
+        while (Environment.TickCount64 < deadline)
+            Write(engine, db, ++generation);
+
+        foreach (var reader in readers)
+            Assert.StartsWith("OK ", reader.ReadLine(), StringComparison.Ordinal);
+        Assert.True(generation > 50, $"writer only managed {generation} generations");
+
+        static void Write(ManagedKvEngine engine, IKvDatabase db, long generation)
+        {
+            // The size swings between 200 and 3200 rows, so pages are repeatedly merged, freed, reused and truncated.
+            var rows = (int)((generation * 37 % 3000) + 200);
+            using var tx = engine.BeginTransaction(KvTransactionMode.Write);
+            var pad = new string('x', (int)(generation % 90));
+            for (var i = 0; i < rows; i++)
+                tx.Put(db, System.Text.Encoding.ASCII.GetBytes($"r{i:D6}"), System.Text.Encoding.ASCII.GetBytes($"{generation}:{i}:{pad}"));
+            for (var i = rows; tx.Delete(db, System.Text.Encoding.ASCII.GetBytes($"r{i:D6}")); i++)
+            {
+            }
+
+            tx.Put(db, System.Text.Encoding.ASCII.GetBytes("~gen"), System.Text.Encoding.ASCII.GetBytes(generation.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+            tx.Put(db, System.Text.Encoding.ASCII.GetBytes("~count"), System.Text.Encoding.ASCII.GetBytes(rows.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+            tx.Commit();
+        }
+    }
+
+    [Fact]
     public void Killed_reader_process_stops_pinning_pages()
     {
         using var engine = ManagedKvEngine.Open(DataPath);
@@ -127,8 +162,11 @@ public sealed class CrossProcessTests : IDisposable
                 UseShellExecute = false,
             };
             info.ArgumentList.Add(dll);
-            info.ArgumentList.Add(mode);
+            var parts = mode.Split(' ');
+            info.ArgumentList.Add(parts[0]);
             info.ArgumentList.Add(path);
+            foreach (var extra in parts.Skip(1))
+                info.ArgumentList.Add(extra);
             _process = Process.Start(info)!;
         }
 

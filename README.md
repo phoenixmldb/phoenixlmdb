@@ -120,14 +120,33 @@ Regenerate with
 | 4 threads x 25k point gets | 5.2 ms | 4.5 ms | 1.15 |
 
 Allocation: a read transaction costs about 100 B (Lightning: 128 B); scans allocate 800 B per run (Lightning: 304 B).
-Known gaps: puts and overwrites (1.3-1.4x) are now the largest deficit.
+Known gaps: puts and overwrites (1.3-1.4x). Most of the put gap is JIT warm-up in a fresh process, not steady-state
+speed: with the settings under Tuning, a warmed bulk load of 100k random puts is about 55-60 ms against Lightning's 45-50 ms.
 
 ### Tuning
 
 - `ManagedStorageOptions.CachePages` (default 16384 pages) sizes the page cache; the cache holds written pages too, so
   a working set that fits in it never rereads the file.
+- **JIT warm-up matters more than anything else for short-lived processes.** The engine is managed code, so with the
+  default tiered-JIT settings the first few bulk loads of a process run at roughly half speed: loading 100k random
+  entries took 125-165 ms for each of the first four loads, against about 60 ms once warmed up, while the native
+  Lightning engine pays nothing. Disabling dynamic PGO and the call-counting delay removes almost all of it
+  (78/62/59/63 ms for the same four loads). Set these in the host's `runtimeconfig.json` (or the equivalent MSBuild
+  properties `<TieredPGO>false</TieredPGO>`):
+
+  ```json
+  "configProperties": {
+    "System.Runtime.TieredPGO": false,
+    "System.Runtime.TieredCompilation.CallCountingDelayMs": 0
+  }
+  ```
+
+  `<TieredCompilation>false</TieredCompilation>` has a similar effect (55-79 ms) at the cost of slower startup for
+  the rest of the application. NativeAOT and ReadyToRun-compiled hosts do not have this warm-up. Marking the engine's
+  methods `AggressiveOptimization` was tried and did not help, so the library does not do it.
 - Allocation-heavy bulk loads benefit from non-concurrent GC (`<ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>`
-  or `System.GC.Concurrent=false`); it was worth about 15% on the write benchmarks. Server GC made no difference here.
+  or `System.GC.Concurrent=false`); the effect is modest and was not reproducible on a noisy machine. Server GC made
+  no difference here.
 
 ### Space reclamation
 

@@ -26,7 +26,7 @@ internal static class Workload
     // Both engines run fully durable: Lightning without NoSync, the managed engine always fsyncs.
     public static IKvEngine Open(EngineKind kind, string dir) => kind switch
     {
-        EngineKind.Managed => ManagedKvEngine.Open(Path.Combine(dir, "data.pkv")),
+        EngineKind.Managed => ManagedKvEngine.Open(Path.Combine(dir, "data.plmdb")),
         _ => new LightningKvEngine(dir, noSync: false, mapSize: 2L * 1024 * 1024 * 1024)
     };
 

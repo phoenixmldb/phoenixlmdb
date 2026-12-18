@@ -6,7 +6,7 @@ namespace PhoenixLmdb.PhoenixmlDb.Tests;
 
 public sealed class StorageEngineAdapterTests : IDisposable
 {
-    private readonly string _dir = Path.Combine(Path.GetTempPath(), "pkv-adapter-" + Guid.NewGuid().ToString("N"));
+    private readonly string _dir = Path.Combine(Path.GetTempPath(), "plmdb-adapter-" + Guid.NewGuid().ToString("N"));
 
     public StorageEngineAdapterTests() => Directory.CreateDirectory(_dir);
 
@@ -24,7 +24,7 @@ public sealed class StorageEngineAdapterTests : IDisposable
     [Fact]
     public void Read_only_open_reads_but_refuses_writes_and_copies()
     {
-        var path = Path.Combine(_dir, "ro.pkv");
+        var path = Path.Combine(_dir, "ro.plmdb");
         using (var engine = ManagedStorageEngine.Open(path))
         {
             Assert.False(engine.IsReadOnly);
@@ -45,13 +45,13 @@ public sealed class StorageEngineAdapterTests : IDisposable
 
         Assert.ThrowsAny<Exception>(() => readOnly.BeginTransaction(TransactionMode.Write));
         Assert.ThrowsAny<Exception>(() => readOnly.OpenDatabase("missing"));
-        Assert.Throws<NotSupportedException>(() => readOnly.BackupTo(Path.Combine(_dir, "copy.pkv"), compact: false));
+        Assert.Throws<NotSupportedException>(() => readOnly.BackupTo(Path.Combine(_dir, "copy.plmdb"), compact: false));
     }
 
     [Fact]
     public void Put_get_delete_and_persist()
     {
-        var path = Path.Combine(_dir, "a.pkv");
+        var path = Path.Combine(_dir, "a.plmdb");
         using (var engine = ManagedStorageEngine.Open(path))
         {
             var db = engine.OpenDatabase("docs");
@@ -160,7 +160,7 @@ public sealed class StorageEngineAdapterTests : IDisposable
     [Fact]
     public async Task Snapshot_and_backup_open_as_valid_engines()
     {
-        var path = Path.Combine(_dir, "src.pkv");
+        var path = Path.Combine(_dir, "src.plmdb");
         using var engine = ManagedStorageEngine.Open(path);
         var db = engine.OpenDatabase("d");
         using (var tx = engine.BeginTransaction(TransactionMode.Write))
@@ -170,14 +170,14 @@ public sealed class StorageEngineAdapterTests : IDisposable
             tx.Commit();
         }
 
-        var backup = Path.Combine(_dir, "backup.pkv");
+        var backup = Path.Combine(_dir, "backup.plmdb");
         engine.BackupTo(backup, compact: false);
 
         using var ms = new MemoryStream();
         var length = await engine.SnapshotAsync(ms);
         Assert.Equal(ms.Length, length);
         ms.Position = 0;
-        var restored = Path.Combine(_dir, "restored.pkv");
+        var restored = Path.Combine(_dir, "restored.plmdb");
         await ManagedStorageEngine.RestoreFromSnapshotAsync(ms, restored);
 
         foreach (var file in new[] { backup, restored })

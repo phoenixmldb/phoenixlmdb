@@ -84,5 +84,5 @@ in PhoenixmlDb must accept an injected `IStorageEngine` instead of constructing 
 Point `PHOENIXLMDB_BENCH_DIR` at a real disk (tmpfs makes fsync free):
 
 ```
-PHOENIXLMDB_BENCH_DIR=~/.cache/pkv-bench dotnet run -c Release -f net10.0 --project benchmarks/PhoenixLmdb.Benchmarks -- --filter '*ReadBenchmarks*'
+PHOENIXLMDB_BENCH_DIR=~/.cache/plmdb-bench dotnet run -c Release -f net10.0 --project benchmarks/PhoenixLmdb.Benchmarks -- --filter '*ReadBenchmarks*'
 ```

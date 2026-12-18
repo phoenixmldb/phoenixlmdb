@@ -33,9 +33,9 @@ static byte[] Value(int i)
     return value;
 }
 
-var dir = Path.Combine(Path.GetTempPath(), "pkv-aot-" + Guid.NewGuid().ToString("N"));
+var dir = Path.Combine(Path.GetTempPath(), "plmdb-aot-" + Guid.NewGuid().ToString("N"));
 Directory.CreateDirectory(dir);
-var path = Path.Combine(dir, "smoke.pkv");
+var path = Path.Combine(dir, "smoke.plmdb");
 var watch = Stopwatch.StartNew();
 
 void Lap(string what)

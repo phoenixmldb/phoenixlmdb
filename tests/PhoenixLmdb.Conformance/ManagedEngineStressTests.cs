@@ -73,7 +73,7 @@ public sealed class ManagedEngineStressTests : IDisposable
     public void Large_random_workloads_match_the_model_across_commits_aborts_and_reopens(int seed, bool duplicates)
     {
         var rng = new Random(seed);
-        var path = Path.Combine(_directory, $"stress-{seed}.pkv");
+        var path = Path.Combine(_directory, $"stress-{seed}.plmdb");
         var options = new KvDatabaseOptions { AllowDuplicates = duplicates };
         using var model = new ModelKvEngine();
         var managed = ManagedKvEngine.Open(path);
@@ -152,7 +152,7 @@ public sealed class ManagedEngineStressTests : IDisposable
     {
         var rng = new Random(77);
         using var model = new ModelKvEngine();
-        using var managed = ManagedKvEngine.Open(Path.Combine(_directory, "snap.pkv"));
+        using var managed = ManagedKvEngine.Open(Path.Combine(_directory, "snap.plmdb"));
         var modelDb = model.OpenDatabase("t");
         var managedDb = managed.OpenDatabase("t");
         var held = new List<(IKvTransaction Model, IKvTransaction Managed, List<(byte[], byte[])> Expected)>();
@@ -216,7 +216,7 @@ public sealed class ManagedEngineStressTests : IDisposable
     [Fact]
     public void File_stops_growing_when_the_same_data_is_rewritten_repeatedly()
     {
-        var path = Path.Combine(_directory, "reuse.pkv");
+        var path = Path.Combine(_directory, "reuse.plmdb");
         using var engine = ManagedKvEngine.Open(path);
         var db = engine.OpenDatabase("t");
         var rng = new Random(5);
@@ -250,7 +250,7 @@ public sealed class ManagedEngineStressTests : IDisposable
     [Fact]
     public async Task Concurrent_readers_see_consistent_snapshots_while_a_writer_commits()
     {
-        using var engine = ManagedKvEngine.Open(Path.Combine(_directory, "concurrent.pkv"));
+        using var engine = ManagedKvEngine.Open(Path.Combine(_directory, "concurrent.plmdb"));
         var db = engine.OpenDatabase("t");
         using (var tx = engine.BeginTransaction(KvTransactionMode.Write))
         {

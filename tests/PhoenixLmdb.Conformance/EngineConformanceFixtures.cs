@@ -53,7 +53,7 @@ public sealed class ManagedFileEngineConformanceTests : KvEngineConformanceTests
 {
     private readonly string _directory = TestDirectory.Create();
 
-    protected override IKvEngine CreateEngine() => ManagedKvEngine.Open(Path.Combine(_directory, "data.pkv"));
+    protected override IKvEngine CreateEngine() => ManagedKvEngine.Open(Path.Combine(_directory, "data.plmdb"));
 
     public override void Dispose()
     {
@@ -73,7 +73,7 @@ public sealed class ManagedFileEngineConformanceTests : KvEngineConformanceTests
         }
 
         Engine.Dispose();
-        using var reopened = ManagedKvEngine.Open(Path.Combine(_directory, "data.pkv"));
+        using var reopened = ManagedKvEngine.Open(Path.Combine(_directory, "data.plmdb"));
         var again = reopened.OpenDatabase("persist", new KvDatabaseOptions { AllowDuplicates = true });
         using var reader = reopened.BeginTransaction();
         using var cursor = reader.CreateCursor(again);

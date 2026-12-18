@@ -9,7 +9,7 @@ public sealed class CrossProcessTests : IDisposable
     private const int Keys = 5000;
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(60);
 
-    private readonly string _dir = Path.Combine(Path.GetTempPath(), "pkv-xproc-" + Guid.NewGuid().ToString("N"));
+    private readonly string _dir = Path.Combine(Path.GetTempPath(), "plmdb-xproc-" + Guid.NewGuid().ToString("N"));
     private readonly List<Host> _hosts = [];
 
     public CrossProcessTests() => Directory.CreateDirectory(_dir);
@@ -21,7 +21,7 @@ public sealed class CrossProcessTests : IDisposable
         Directory.Delete(_dir, recursive: true);
     }
 
-    private string DataPath => Path.Combine(_dir, "data.pkv");
+    private string DataPath => Path.Combine(_dir, "data.plmdb");
 
     private Host Start(string mode)
     {

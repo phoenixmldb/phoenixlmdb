@@ -268,7 +268,7 @@ public sealed class DifferentialFuzzTests : IDisposable
             expected = DifferentialFuzzer.Run(model, seed, Steps);
 
         List<string> actual;
-        using (var managed = PhoenixLmdb.Engine.ManagedKvEngine.Open(Path.Combine(_directory, $"managed-{seed}.pkv")))
+        using (var managed = PhoenixLmdb.Engine.ManagedKvEngine.Open(Path.Combine(_directory, $"managed-{seed}.plmdb")))
             actual = DifferentialFuzzer.Run(managed, seed, Steps);
 
         for (var i = 0; i < Math.Min(expected.Count, actual.Count); i++)

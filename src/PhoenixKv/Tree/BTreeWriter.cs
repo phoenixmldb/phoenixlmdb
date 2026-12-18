@@ -27,6 +27,7 @@ internal sealed class BTreeWriter(WritePages pages)
     private readonly record struct Node(byte[] Key, byte[] Value, long Page);
 
     private int _added;
+    private byte[]? _scratch;
 
     private int PageSize => pages.PageSize;
 
@@ -111,28 +112,31 @@ internal sealed class BTreeWriter(WritePages pages)
         var data = pages.ReadPage(page);
         if (height == 1)
         {
-            var cells = DecodeLeaf(data.Span, dups);
-            var index = LowerBound(cells, key, value, dups, out var exact);
-            if (exact)
-            {
-                if (dups)
-                    return null;
-                FreeValue(cells[index]);
-                cells[index] = MakeLeafCell(key, value, dups);
-            }
-            else
-            {
-                cells.Insert(index, MakeLeafCell(key, value, dups));
-                _added++;
-            }
+            var index = LeafSearch(data.Span, key, value, dups, out var exact);
+            if (exact && dups)
+                return null;
 
+            var cellBytes = LeafCellBytes(key, value);
+            if (exact)
+                FreeLeafValue(data.Span, index);
+            else
+                _added++;
+
+            if (TryEdit(page, data.Span, index, exact ? 1 : 0, cellBytes, dups, out var edited))
+                return edited;
+
+            var cells = DecodeLeaf(data.Span, dups);
+            var cell = new Cell(key, dups ? value : [], cellBytes);
+            if (exact)
+                cells[index] = cell;
+            else
+                cells.Insert(index, cell);
             return WriteLeaf(page, cells, dups);
         }
 
-        var branch = DecodeBranch(data.Span, dups);
-        var childIndex = Route(branch, key, value, dups);
-        var replaced = PutInto(branch[childIndex].Child, height - 1, key, value, dups);
-        return replaced is null ? null : ReplaceChild(page, branch, childIndex, replaced, dups);
+        var childIndex = Route(data.Span, key, value, dups, out var child);
+        var replaced = PutInto(child, height - 1, key, value, dups);
+        return replaced is null ? null : ReplaceChild(page, data, childIndex, replaced, dups);
     }
 
     private List<Node>? DeleteFrom(long page, int height, byte[] key, byte[]? value, bool dups)
@@ -140,6 +144,18 @@ internal sealed class BTreeWriter(WritePages pages)
         var data = pages.ReadPage(page);
         if (height == 1)
         {
+            if (!(dups && value is null) && PageFormat.Count(data.Span) > 1)
+            {
+                var at = LeafSearch(data.Span, key, value ?? [], dups, out var found);
+                if (!found)
+                    return null;
+
+                FreeLeafValue(data.Span, at);
+                _added--;
+                TryEdit(page, data.Span, at, 1, [], dups, out var removedNodes);
+                return removedNodes;
+            }
+
             var cells = DecodeLeaf(data.Span, dups);
             var first = LowerBound(cells, key, value ?? [], dups, out var exact);
             var end = first;
@@ -163,13 +179,14 @@ internal sealed class BTreeWriter(WritePages pages)
             return WriteLeaf(page, cells, dups);
         }
 
-        var branch = DecodeBranch(data.Span, dups);
         if (!dups || value is not null)
         {
-            var childIndex = Route(branch, key, value ?? [], dups);
-            var replaced = DeleteFrom(branch[childIndex].Child, height - 1, key, value, dups);
-            return replaced is null ? null : ReplaceChild(page, branch, childIndex, replaced, dups);
+            var childIndex = Route(data.Span, key, value ?? [], dups, out var child);
+            var replaced = DeleteFrom(child, height - 1, key, value, dups);
+            return replaced is null ? null : ReplaceChild(page, data, childIndex, replaced, dups);
         }
+
+        var branch = DecodeBranch(data.Span, dups);
 
         // Duplicates of one key can straddle children whose separators carry the same key.
         for (var i = 0; i < branch.Count; i++)
@@ -181,14 +198,18 @@ internal sealed class BTreeWriter(WritePages pages)
 
             var replaced = DeleteFrom(branch[i].Child, height - 1, key, null, dups);
             if (replaced is not null)
-                return ReplaceChild(page, branch, i, replaced, dups);
+                return ReplaceChild(page, data, i, replaced, dups);
         }
 
         return null;
     }
 
-    private List<Node> ReplaceChild(long page, List<Cell> branch, int index, List<Node> replacement, bool dups)
+    private List<Node> ReplaceChild(long page, ReadOnlyMemory<byte> data, int index, List<Node> replacement, bool dups)
     {
+        if (replacement.Count == 1 && TryEdit(page, data.Span, index, 1, BranchCellBytes(replacement[0]), dups, out var edited))
+            return edited;
+
+        var branch = DecodeBranch(data.Span, dups);
         branch.RemoveAt(index);
         branch.InsertRange(index, replacement.Select(n => MakeBranchCell(n)));
         return WriteBranch(page, branch, dups);
@@ -218,21 +239,98 @@ internal sealed class BTreeWriter(WritePages pages)
         return lo;
     }
 
-    /// <summary>The child whose range holds (key, value): the last separator at or before it, or the first child.</summary>
-    private static int Route(List<Cell> branch, byte[] key, byte[] value, bool dups)
+    /// <summary>Index and page of the child whose range holds (key, value): the last separator at or before it, or the first child.</summary>
+    private static int Route(ReadOnlySpan<byte> page, byte[] key, byte[] value, bool dups, out long child)
     {
         var lo = 1;
-        var hi = branch.Count;
+        var hi = PageFormat.Count(page);
         while (lo < hi)
         {
             var mid = (lo + hi) >>> 1;
-            if (Compare(key, value, branch[mid], dups) >= 0)
+            PageFormat.ReadBranchCell(page, mid, out var separator, out var separatorValue, out _);
+            var order = key.AsSpan().SequenceCompareTo(separator);
+            if (order == 0 && dups)
+                order = value.AsSpan().SequenceCompareTo(separatorValue);
+            if (order >= 0)
                 lo = mid + 1;
             else
                 hi = mid;
         }
 
+        PageFormat.ReadBranchCell(page, lo - 1, out _, out _, out child);
         return lo - 1;
+    }
+
+    /// <summary>First leaf cell ordered at or after (key, value), read straight from the page.</summary>
+    private static int LeafSearch(ReadOnlySpan<byte> page, byte[] key, byte[] value, bool dups, out bool exact)
+    {
+        var count = PageFormat.Count(page);
+        var lo = 0;
+        var hi = count;
+        while (lo < hi)
+        {
+            var mid = (lo + hi) >>> 1;
+            if (CompareLeaf(page, mid, key, value, dups) < 0)
+                lo = mid + 1;
+            else
+                hi = mid;
+        }
+
+        exact = lo < count && CompareLeaf(page, lo, key, value, dups) == 0;
+        return lo;
+    }
+
+    /// <summary>Orders cell <paramref name="index"/> against (key, value).</summary>
+    private static int CompareLeaf(ReadOnlySpan<byte> page, int index, byte[] key, byte[] value, bool dups)
+    {
+        PageFormat.ReadLeafCell(page, index, out var cellKey, out _, out _, out var payload);
+        var order = cellKey.SequenceCompareTo(key);
+        return order != 0 || !dups ? order : payload.SequenceCompareTo(value);
+    }
+
+    private void FreeLeafValue(ReadOnlySpan<byte> page, int index)
+    {
+        PageFormat.ReadLeafCell(page, index, out _, out var flags, out _, out var payload);
+        if (flags != PageFormat.OverflowValue)
+            return;
+
+        foreach (var overflowPage in OverflowChain.Pages(pages, BinaryPrimitives.ReadInt64LittleEndian(payload)))
+            pages.Free(overflowPage);
+    }
+
+    /// <summary>
+    /// Replaces <paramref name="remove"/> cells at <paramref name="index"/> by <paramref name="newCell"/> without decoding
+    /// the page. Returns false, changing nothing, when the result would not fit one page or would be empty.
+    /// </summary>
+    private bool TryEdit(long old, ReadOnlySpan<byte> src, int index, int remove, ReadOnlySpan<byte> newCell, bool dups, out List<Node> nodes)
+    {
+        nodes = null!;
+        var scratch = _scratch ??= new byte[PageSize];
+        if (!PageEdit.TrySplice(src, index, remove, newCell, scratch))
+            return false;
+
+        var reuse = pages.IsDirty(old);
+        if (!reuse)
+            pages.Free(old);
+
+        var number = reuse ? old : pages.Allocate();
+        var target = reuse ? pages.TryGetDirty(old)! : new byte[PageSize];
+        scratch.CopyTo(target, 0);
+        pages.Write(number, target);
+        nodes = [FirstNode(scratch, number, dups)];
+        return true;
+    }
+
+    private static Node FirstNode(byte[] page, long number, bool dups)
+    {
+        if (page[0] == PageFormat.Leaf)
+        {
+            PageFormat.ReadLeafCell(page, 0, out var key, out var flags, out _, out var payload);
+            return new Node(key.ToArray(), dups && flags == PageFormat.InlineValue ? payload.ToArray() : [], number);
+        }
+
+        PageFormat.ReadBranchCell(page, 0, out var separator, out var separatorValue, out _);
+        return new Node(separator.ToArray(), dups ? separatorValue.ToArray() : [], number);
     }
 
     private List<Node> WriteLeaf(long old, List<Cell> cells, bool dups) => WritePage(old, PageFormat.Leaf, cells, dups);
@@ -307,7 +405,9 @@ internal sealed class BTreeWriter(WritePages pages)
         return new Node(cells[0].Key, dups ? cells[0].SortValue : [], number);
     }
 
-    private Cell MakeLeafCell(byte[] key, byte[] value, bool dups)
+    private Cell MakeLeafCell(byte[] key, byte[] value, bool dups) => new(key, dups ? value : [], LeafCellBytes(key, value));
+
+    private byte[] LeafCellBytes(byte[] key, byte[] value)
     {
         var inline = value.Length <= PageFormat.MaxInlineValue(PageSize);
         var payloadLength = inline ? value.Length : sizeof(long);
@@ -327,10 +427,12 @@ internal sealed class BTreeWriter(WritePages pages)
             BinaryPrimitives.WriteInt64LittleEndian(bytes.AsSpan(PageFormat.LeafCellFixed + key.Length), head);
         }
 
-        return new Cell(key, dups ? value : [], bytes);
+        return bytes;
     }
 
-    private static Cell MakeBranchCell(Node node)
+    private static Cell MakeBranchCell(Node node) => new(node.Key, node.Value, BranchCellBytes(node), node.Page);
+
+    private static byte[] BranchCellBytes(Node node)
     {
         var bytes = new byte[PageFormat.BranchCellFixed + node.Key.Length + node.Value.Length];
         BinaryPrimitives.WriteUInt16LittleEndian(bytes, (ushort)node.Key.Length);
@@ -338,7 +440,7 @@ internal sealed class BTreeWriter(WritePages pages)
         BinaryPrimitives.WriteInt64LittleEndian(bytes.AsSpan(4), node.Page);
         node.Key.CopyTo(bytes, PageFormat.BranchCellFixed);
         node.Value.CopyTo(bytes, PageFormat.BranchCellFixed + node.Key.Length);
-        return new Cell(node.Key, node.Value, bytes, node.Page);
+        return bytes;
     }
 
     private static List<Cell> DecodeLeaf(ReadOnlySpan<byte> page, bool dups)

@@ -39,6 +39,19 @@ PHOENIXKV_FUZZ_SEEDS=1500 dotnet test   # longer soak
 seeded random operation sequence on both and reports the first diverging trace line. Any new engine
 should be added as another subclass of the conformance suite and another side of the fuzzer.
 
+### NativeAOT smoke test
+
+`tests/PhoenixKv.AotSmoke` is a console app that exercises open, bulk insert, point reads, ordered scans,
+duplicates, snapshot isolation, concurrent readers, the in-process double-open guard, reopen and read-only
+open, and exits non-zero on any failure. Publish it as a native binary and run it:
+
+```sh
+dotnet publish tests/PhoenixKv.AotSmoke -f net10.0 -r linux-x64 -c Release -o out
+./out/PhoenixKv.AotSmoke
+```
+
+The publish produces no trim or AOT warnings (about 2 MB binary). Verified on linux-x64 only.
+
 ## Contract points discovered via the oracle
 
 - Empty values are rejected in duplicate databases (`MDB_BAD_VALSIZE`).

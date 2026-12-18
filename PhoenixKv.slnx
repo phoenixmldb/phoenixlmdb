@@ -12,6 +12,7 @@
     <Project Path="tests/PhoenixKv.Raft.Tests/PhoenixKv.Raft.Tests.csproj" />
     <Project Path="tests/PhoenixKv.Tests/PhoenixKv.Tests.csproj" />
     <Project Path="tests/PhoenixKv.TestHost/PhoenixKv.TestHost.csproj" />
+    <Project Path="tests/PhoenixKv.AotSmoke/PhoenixKv.AotSmoke.csproj" />
     <Project Path="tests/PhoenixKv.PhoenixmlDb.Tests/PhoenixKv.PhoenixmlDb.Tests.csproj" />
   </Folder>
 </Solution>

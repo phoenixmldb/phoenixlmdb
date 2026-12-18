@@ -1,0 +1,48 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Build
+        run: dotnet build PhoenixLmdb.slnx -f net10.0 -c Release
+      - name: Engine tests
+        run: dotnet run -f net10.0 -c Release --no-build --project tests/PhoenixLmdb.Tests
+      - name: Conformance tests
+        run: dotnet run -f net10.0 -c Release --no-build --project tests/PhoenixLmdb.Conformance
+      - name: Adapter tests
+        run: dotnet run -f net10.0 -c Release --no-build --project tests/PhoenixLmdb.PhoenixmlDb.Tests
+      - name: Raft tests
+        run: dotnet run -f net10.0 -c Release --no-build --project tests/PhoenixLmdb.Raft.Tests
+
+  aot:
+    name: native AOT smoke (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Publish
+        run: dotnet publish tests/PhoenixLmdb.AotSmoke -f net10.0 -c Release -o out
+      - name: Run
+        run: ./out/PhoenixLmdb.AotSmoke
+        shell: bash

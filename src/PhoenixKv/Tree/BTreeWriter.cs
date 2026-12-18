@@ -26,6 +26,10 @@ internal sealed class BTreeWriter(WritePages pages)
 
     private readonly record struct Node(byte[] Key, byte[] Value, long Page);
 
+    // Returned instead of a node list when a page already owned by this transaction was edited in place without
+    // changing its number or first key, so no ancestor needs to be rewritten.
+    private static readonly List<Node> Unchanged = [];
+
     private int _added;
     private byte[]? _scratch;
 
@@ -81,6 +85,9 @@ internal sealed class BTreeWriter(WritePages pages)
     private TreeInfo Finish(TreeInfo info, List<Node> nodes, int delta)
     {
         var count = info.Count + delta;
+        if (ReferenceEquals(nodes, Unchanged))
+            return info with { Count = count };
+
         if (nodes.Count == 0)
             return TreeInfo.Empty(info.Duplicates);
 
@@ -136,7 +143,7 @@ internal sealed class BTreeWriter(WritePages pages)
 
         var childIndex = Route(data.Span, key, value, dups, out var child);
         var replaced = PutInto(child, height - 1, key, value, dups);
-        return replaced is null ? null : ReplaceChild(page, data, childIndex, replaced, dups);
+        return replaced is null || ReferenceEquals(replaced, Unchanged) ? replaced : ReplaceChild(page, data, childIndex, replaced, dups);
     }
 
     private List<Node>? DeleteFrom(long page, int height, byte[] key, byte[]? value, bool dups)
@@ -183,7 +190,7 @@ internal sealed class BTreeWriter(WritePages pages)
         {
             var childIndex = Route(data.Span, key, value ?? [], dups, out var child);
             var replaced = DeleteFrom(child, height - 1, key, value, dups);
-            return replaced is null ? null : ReplaceChild(page, data, childIndex, replaced, dups);
+            return replaced is null || ReferenceEquals(replaced, Unchanged) ? replaced : ReplaceChild(page, data, childIndex, replaced, dups);
         }
 
         var branch = DecodeBranch(data.Span, dups);
@@ -198,7 +205,7 @@ internal sealed class BTreeWriter(WritePages pages)
 
             var replaced = DeleteFrom(branch[i].Child, height - 1, key, null, dups);
             if (replaced is not null)
-                return ReplaceChild(page, data, i, replaced, dups);
+                return ReferenceEquals(replaced, Unchanged) ? replaced : ReplaceChild(page, data, i, replaced, dups);
         }
 
         return null;
@@ -317,8 +324,22 @@ internal sealed class BTreeWriter(WritePages pages)
         var target = reuse ? pages.TryGetDirty(old)! : new byte[PageSize];
         scratch.CopyTo(target, 0);
         pages.Write(number, target);
-        nodes = [FirstNode(scratch, number, dups)];
+        nodes = reuse && SameFirstCell(src, scratch, dups) ? Unchanged : [FirstNode(scratch, number, dups)];
         return true;
+    }
+
+    private static bool SameFirstCell(ReadOnlySpan<byte> before, ReadOnlySpan<byte> after, bool dups)
+    {
+        if (before[0] == PageFormat.Leaf)
+        {
+            PageFormat.ReadLeafCell(before, 0, out var k1, out var f1, out _, out var p1);
+            PageFormat.ReadLeafCell(after, 0, out var k2, out var f2, out _, out var p2);
+            return k1.SequenceEqual(k2) && (!dups || (f1 == f2 && p1.SequenceEqual(p2)));
+        }
+
+        PageFormat.ReadBranchCell(before, 0, out var s1, out var v1, out _);
+        PageFormat.ReadBranchCell(after, 0, out var s2, out var v2, out _);
+        return s1.SequenceEqual(s2) && (!dups || v1.SequenceEqual(v2));
     }
 
     private static Node FirstNode(byte[] page, long number, bool dups)

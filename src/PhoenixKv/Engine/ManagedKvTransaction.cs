@@ -55,6 +55,10 @@ internal sealed class ManagedKvTransaction : IKvTransaction
         var info = Tree(db).Info;
         if (info.Root >= 0)
         {
+            var fast = BTreeReader.TryGetFast(Reader, info, key, out value);
+            if (fast >= 0)
+                return fast == 1;
+
             var cursor = new BTreeReader(Reader, info).CreateCursor();
             if (cursor.SetKey(key))
             {

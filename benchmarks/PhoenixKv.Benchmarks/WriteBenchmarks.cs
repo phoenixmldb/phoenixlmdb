@@ -103,4 +103,23 @@ public class WriteBenchmarks
 
         return Directory.EnumerateFiles(_dir).Sum(f => new FileInfo(f).Length);
     }
+
+    [Benchmark(Description = "Churn 100k x3, then 200 durable commits of 1 put")]
+    public void SmallCommitsAfterChurn()
+    {
+        for (int round = 0; round < 3; round++)
+        {
+            using var txn = _engine.BeginTransaction(KvTransactionMode.Write);
+            for (int i = 0; i < _keys.Length; i++)
+                txn.Put(_plain, _keys[i], _values[(i + round) % _values.Length]);
+            txn.Commit();
+        }
+
+        for (int i = 0; i < SmallCommits; i++)
+        {
+            using var txn = _engine.BeginTransaction(KvTransactionMode.Write);
+            txn.Put(_plain, _keys[i], _values[i + 1]);
+            txn.Commit();
+        }
+    }
 }

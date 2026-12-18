@@ -197,7 +197,7 @@ internal sealed class BTreeWriter(WritePages pages)
         {
             var childIndex = Route(data.Span, key, value ?? [], dups, out var child);
             var replaced = DeleteFrom(child, height - 1, key, value, dups);
-            return replaced is null || ReferenceEquals(replaced, Unchanged) ? replaced : ReplaceChild(page, data, childIndex, replaced, dups);
+            return FinishDelete(page, data, childIndex, child, replaced, dups);
         }
 
         var branch = DecodeBranch(data.Span, dups);
@@ -212,10 +212,73 @@ internal sealed class BTreeWriter(WritePages pages)
 
             var replaced = DeleteFrom(branch[i].Child, height - 1, key, null, dups);
             if (replaced is not null)
-                return ReferenceEquals(replaced, Unchanged) ? replaced : ReplaceChild(page, data, i, replaced, dups);
+                return FinishDelete(page, data, i, branch[i].Child, replaced, dups);
         }
 
         return null;
+    }
+
+    /// <summary>Applies a child's result after a delete, first merging the child into a neighbour if it became sparse.</summary>
+    private List<Node>? FinishDelete(long page, ReadOnlyMemory<byte> data, int index, long child, List<Node>? replaced, bool dups)
+    {
+        if (replaced is null)
+            return null;
+
+        var unchanged = ReferenceEquals(replaced, Unchanged);
+        if (unchanged || replaced.Count == 1)
+        {
+            var merged = TryMerge(page, data, index, unchanged ? child : replaced[0].Page, dups);
+            if (merged is not null)
+                return merged;
+        }
+
+        return unchanged ? replaced : ReplaceChild(page, data, index, replaced, dups);
+    }
+
+    /// <summary>
+    /// Merges a child under a quarter full into its right (or else left) neighbour when the two fit in
+    /// three quarters of a page, so deleting scattered keys gives pages back instead of leaving them sparse.
+    /// </summary>
+    private List<Node>? TryMerge(long page, ReadOnlyMemory<byte> data, int index, long childNumber, bool dups)
+    {
+        var parent = data.Span;
+        var count = PageFormat.Count(parent);
+        if (count < 2)
+            return null;
+
+        var childData = pages.ReadPage(childNumber).Span;
+        var childUsed = UsedBytes(childData);
+        if (childUsed * 4 >= PageSize)
+            return null;
+
+        var siblingIndex = index + 1 < count ? index + 1 : index - 1;
+        PageFormat.ReadBranchCell(parent, siblingIndex, out _, out _, out var siblingNumber);
+        var siblingData = pages.ReadPage(siblingNumber).Span;
+        if (childUsed + UsedBytes(siblingData) - PageFormat.HeaderSize > PageSize * 3 / 4)
+            return null;
+
+        var leftIndex = Math.Min(index, siblingIndex);
+        var (leftNumber, rightNumber) = index < siblingIndex ? (childNumber, siblingNumber) : (siblingNumber, childNumber);
+        var leftData = index < siblingIndex ? childData : siblingData;
+        var rightData = index < siblingIndex ? siblingData : childData;
+        var isLeaf = leftData[0] == PageFormat.Leaf;
+        var cells = isLeaf ? DecodeLeaf(leftData, dups) : DecodeBranch(leftData, dups);
+        cells.AddRange(isLeaf ? DecodeLeaf(rightData, dups) : DecodeBranch(rightData, dups));
+
+        pages.Free(rightNumber);
+        var merged = WritePage(leftNumber, isLeaf ? PageFormat.Leaf : PageFormat.Branch, cells, dups);
+
+        var branch = DecodeBranch(parent, dups);
+        branch.RemoveRange(leftIndex, 2);
+        branch.Insert(leftIndex, MakeBranchCell(merged[0]));
+        return WriteBranch(page, branch, dups);
+    }
+
+    /// <summary>Bytes from the start of the page to the end of its last cell (cells are stored contiguously, in order).</summary>
+    private static int UsedBytes(ReadOnlySpan<byte> page)
+    {
+        var last = PageFormat.Count(page) - 1;
+        return PageFormat.CellOffset(page, last) + PageEdit.CellSize(page, last);
     }
 
     private List<Node> ReplaceChild(long page, ReadOnlyMemory<byte> data, int index, List<Node> replacement, bool dups, bool append = false)

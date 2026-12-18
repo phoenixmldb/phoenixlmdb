@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>PhoenixLmdb.PhoenixmlDb</RootNamespace>
+    <Description>PhoenixmlDb IStorageEngine implementation over the managed PhoenixLmdb engine.</Description>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../PhoenixLmdb/PhoenixLmdb.csproj" />
+    <PackageReference Include="PhoenixmlDb.Core" />
+  </ItemGroup>
+
+</Project>

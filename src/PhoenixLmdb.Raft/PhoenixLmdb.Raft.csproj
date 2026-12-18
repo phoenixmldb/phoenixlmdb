@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>PhoenixLmdb.Raft</RootNamespace>
+    <Description>Durable, managed Raft log and persistent-state store.</Description>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="PhoenixLmdb.Raft.Tests" />
+  </ItemGroup>
+
+</Project>

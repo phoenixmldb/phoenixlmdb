@@ -1,4 +1,4 @@
-# PhoenixKv
+# PhoenixLmdb
 
 A managed (C#, NativeAOT-friendly) ordered key-value storage engine intended to replace native LMDB
 behind PhoenixmlDb's storage layer.
@@ -18,13 +18,13 @@ behind PhoenixmlDb's storage layer.
 
 | Path | Purpose |
 |---|---|
-| `src/PhoenixKv` | The engine contract (`IKvEngine`, `IKvTransaction`, `IKvCursor`) and, later, the engine |
-| `src/PhoenixKv.Raft` | Managed Raft log and hard state (term/vote): CRC-framed append-only files, fsync before return, torn-tail recovery |
-| `src/PhoenixKv/Tree` | Page format, page stores (memory, file+LRU), immutable bulk builder, B+tree reader and cursor |
-| `src/PhoenixKv/Engine` | `ManagedKvEngine`: copy-on-write B+tree, alternating meta pages with atomic commit, reader-aware free list, named plain/duplicate databases |
-| `tests/PhoenixKv.Tests` | Tree tests (reference-cursor differential, overflow values, multi-level trees, file corruption) and crash-injection tests (crash at every write/flush with whole/lost/torn page outcomes) |
-| `tests/PhoenixKv.Raft.Tests` | Crash-cut (every byte offset), corruption, and randomized model tests for the Raft log |
-| `tests/PhoenixKv.Conformance` | Contract tests and the differential fuzzer |
+| `src/PhoenixLmdb` | The engine contract (`IKvEngine`, `IKvTransaction`, `IKvCursor`) and, later, the engine |
+| `src/PhoenixLmdb.Raft` | Managed Raft log and hard state (term/vote): CRC-framed append-only files, fsync before return, torn-tail recovery |
+| `src/PhoenixLmdb/Tree` | Page format, page stores (memory, file+LRU), immutable bulk builder, B+tree reader and cursor |
+| `src/PhoenixLmdb/Engine` | `ManagedKvEngine`: copy-on-write B+tree, alternating meta pages with atomic commit, reader-aware free list, named plain/duplicate databases |
+| `tests/PhoenixLmdb.Tests` | Tree tests (reference-cursor differential, overflow values, multi-level trees, file corruption) and crash-injection tests (crash at every write/flush with whole/lost/torn page outcomes) |
+| `tests/PhoenixLmdb.Raft.Tests` | Crash-cut (every byte offset), corruption, and randomized model tests for the Raft log |
+| `tests/PhoenixLmdb.Conformance` | Contract tests and the differential fuzzer |
 | `tests/.../Engines/Model*` | Naive in-memory reference engine (executable spec) |
 | `tests/.../Engines/Lightning*` | LightningDB adapter used as the oracle |
 
@@ -32,7 +32,7 @@ behind PhoenixmlDb's storage layer.
 
 ```sh
 dotnet test
-PHOENIXKV_FUZZ_SEEDS=1500 dotnet test   # longer soak
+PHOENIXLMDB_FUZZ_SEEDS=1500 dotnet test   # longer soak
 ```
 
 `KvEngineConformanceTests` runs against both the model and LMDB. `DifferentialFuzzTests` runs the same
@@ -41,13 +41,13 @@ should be added as another subclass of the conformance suite and another side of
 
 ### NativeAOT smoke test
 
-`tests/PhoenixKv.AotSmoke` is a console app that exercises open, bulk insert, point reads, ordered scans,
+`tests/PhoenixLmdb.AotSmoke` is a console app that exercises open, bulk insert, point reads, ordered scans,
 duplicates, snapshot isolation, concurrent readers, the in-process double-open guard, reopen and read-only
 open, and exits non-zero on any failure. Publish it as a native binary and run it:
 
 ```sh
-dotnet publish tests/PhoenixKv.AotSmoke -f net10.0 -r linux-x64 -c Release -o out
-./out/PhoenixKv.AotSmoke
+dotnet publish tests/PhoenixLmdb.AotSmoke -f net10.0 -r linux-x64 -c Release -o out
+./out/PhoenixLmdb.AotSmoke
 ```
 
 The publish produces no trim or AOT warnings (about 2 MB binary). Verified on linux-x64 only.
@@ -69,7 +69,7 @@ One writer process plus any number of read-only reader processes (`ManagedKvEngi
 
 ## PhoenixmlDb adapter
 
-`src/PhoenixKv.PhoenixmlDb` implements `PhoenixmlDb.Core.Storage.IStorageEngine` (`ManagedStorageEngine`) over the
+`src/PhoenixLmdb.PhoenixmlDb` implements `PhoenixmlDb.Core.Storage.IStorageEngine` (`ManagedStorageEngine`) over the
 managed engine. Differences from the LMDB wrapper: Integer/Reverse key and duplicate options throw
 `NotSupportedException`; `NoOverwrite`/`NoDuplicateData` rejections throw `StorageKeyExistsException`; `Append*` is a
 plain put; `BackupTo`/`SnapshotAsync` copy the file under the writer lock and ignore `compact`;
@@ -79,9 +79,9 @@ in PhoenixmlDb must accept an injected `IStorageEngine` instead of constructing 
 
 ## Benchmarks
 
-`benchmarks/PhoenixKv.Benchmarks` compares `ManagedKvEngine` with LightningDB (both fully durable) using BenchmarkDotNet.
-Point `PHOENIXKV_BENCH_DIR` at a real disk (tmpfs makes fsync free):
+`benchmarks/PhoenixLmdb.Benchmarks` compares `ManagedKvEngine` with LightningDB (both fully durable) using BenchmarkDotNet.
+Point `PHOENIXLMDB_BENCH_DIR` at a real disk (tmpfs makes fsync free):
 
 ```
-PHOENIXKV_BENCH_DIR=~/.cache/pkv-bench dotnet run -c Release -f net10.0 --project benchmarks/PhoenixKv.Benchmarks -- --filter '*ReadBenchmarks*'
+PHOENIXLMDB_BENCH_DIR=~/.cache/pkv-bench dotnet run -c Release -f net10.0 --project benchmarks/PhoenixLmdb.Benchmarks -- --filter '*ReadBenchmarks*'
 ```

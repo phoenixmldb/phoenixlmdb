@@ -18,7 +18,7 @@
   <PropertyGroup>
     <Authors>Endpoint Systems</Authors>
     <Company>Endpoint Systems</Company>
-    <Product>PhoenixKv</Product>
+    <Product>PhoenixLmdb</Product>
     <Copyright>Copyright © Endpoint Systems 2026. All rights reserved.</Copyright>
     <RepositoryType>git</RepositoryType>
   </PropertyGroup>

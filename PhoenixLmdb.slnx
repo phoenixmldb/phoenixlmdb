@@ -1,0 +1,18 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/PhoenixLmdb.Raft/PhoenixLmdb.Raft.csproj" />
+    <Project Path="src/PhoenixLmdb/PhoenixLmdb.csproj" />
+    <Project Path="src/PhoenixLmdb.PhoenixmlDb/PhoenixLmdb.PhoenixmlDb.csproj" />
+  </Folder>
+  <Folder Name="/benchmarks/">
+    <Project Path="benchmarks/PhoenixLmdb.Benchmarks/PhoenixLmdb.Benchmarks.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/PhoenixLmdb.Conformance/PhoenixLmdb.Conformance.csproj" />
+    <Project Path="tests/PhoenixLmdb.Raft.Tests/PhoenixLmdb.Raft.Tests.csproj" />
+    <Project Path="tests/PhoenixLmdb.Tests/PhoenixLmdb.Tests.csproj" />
+    <Project Path="tests/PhoenixLmdb.TestHost/PhoenixLmdb.TestHost.csproj" />
+    <Project Path="tests/PhoenixLmdb.AotSmoke/PhoenixLmdb.AotSmoke.csproj" />
+    <Project Path="tests/PhoenixLmdb.PhoenixmlDb.Tests/PhoenixLmdb.PhoenixmlDb.Tests.csproj" />
+  </Folder>
+</Solution>

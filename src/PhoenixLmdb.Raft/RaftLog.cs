@@ -1,0 +1,269 @@
+using System.Buffers.Binary;
+using System.Text;
+
+namespace PhoenixLmdb.Raft;
+
+/// <summary>A Raft log entry. <see cref="Index"/> is 1-based.</summary>
+public sealed record RaftLogEntry(long Index, long Term, long TimestampMs, byte Type, ReadOnlyMemory<byte> Data);
+
+/// <summary>The state Raft must persist before answering an RPC: current term and vote.</summary>
+public sealed record RaftHardState(long CurrentTerm, string? VotedFor);
+
+/// <summary>
+/// A durable, managed Raft log plus its hard state (current term and vote).
+/// </summary>
+/// <remarks>
+/// <para>
+/// Every mutating call is fsynced before it returns, because Raft acknowledges RPCs on the strength
+/// of it: an acknowledged entry must survive a crash, and a forgotten vote lets a node vote twice
+/// in one term.
+/// </para>
+/// <para>
+/// Entries are contiguous from index 1; <see cref="Append"/> only accepts <c>LastIndex + 1</c>.
+/// A conflicting suffix must be removed with <see cref="TruncateFrom"/> first. The term and vote
+/// are written as one record so they can never be persisted separately.
+/// </para>
+/// <para>
+/// Files: <c>log.dat</c> (entries) and <c>state.dat</c> (hard state, last valid record wins).
+/// A torn tail from a crash is trimmed on open; mid-file corruption throws
+/// <see cref="InvalidDataException"/>. Newly created files are not directory-fsynced, since .NET
+/// offers no portable way to do so.
+/// </para>
+/// <para>All members are thread-safe; operations are serialized.</para>
+/// </remarks>
+public sealed class RaftLog : IDisposable
+{
+    private const int EntryHeader = 25;
+
+    private readonly Lock _gate = new();
+    private readonly RecordFile _entries;
+    private readonly RecordFile _state;
+    private readonly List<long> _offsets = [];
+    private readonly List<long> _terms = [];
+    private RaftHardState? _hardState;
+    private bool _disposed;
+
+    public RaftLog(string directory)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(directory);
+        Directory.CreateDirectory(directory);
+
+        _entries = RecordFile.Open(Path.Combine(directory, "log.dat"), (offset, payload) =>
+        {
+            var entry = DecodeEntry(payload);
+            if (entry.Index != _offsets.Count + 1)
+                throw new InvalidDataException($"Log is not contiguous: expected index {_offsets.Count + 1}, found {entry.Index}.");
+            _offsets.Add(offset);
+            _terms.Add(entry.Term);
+        });
+
+        try
+        {
+            _state = RecordFile.Open(Path.Combine(directory, "state.dat"), (_, payload) => _hardState = DecodeState(payload));
+        }
+        catch
+        {
+            _entries.Dispose();
+            throw;
+        }
+    }
+
+    public long LastIndex
+    {
+        get
+        {
+            lock (_gate)
+                return _offsets.Count;
+        }
+    }
+
+    public long LastTerm
+    {
+        get
+        {
+            lock (_gate)
+                return _terms.Count == 0 ? 0 : _terms[^1];
+        }
+    }
+
+    /// <summary>Returns the term at <paramref name="index"/>, 0 for index 0, or null if absent.</summary>
+    public long? GetTerm(long index)
+    {
+        lock (_gate)
+        {
+            if (index == 0)
+                return 0;
+            return index >= 1 && index <= _terms.Count ? _terms[(int)(index - 1)] : null;
+        }
+    }
+
+    public void Append(RaftLogEntry entry) => AppendRange([entry]);
+
+    /// <summary>Appends contiguous entries with a single fsync. All or nothing.</summary>
+    public void AppendRange(IReadOnlyList<RaftLogEntry> entries)
+    {
+        ArgumentNullException.ThrowIfNull(entries);
+        if (entries.Count == 0)
+            return;
+
+        lock (_gate)
+        {
+            ThrowIfDisposed();
+            var expected = _offsets.Count + 1L;
+            var previousTerm = _terms.Count == 0 ? 0 : _terms[^1];
+            foreach (var entry in entries)
+            {
+                if (entry.Index != expected)
+                    throw new ArgumentException($"Entry index {entry.Index} is not the next index {expected}; truncate first.", nameof(entries));
+                if (entry.Term < previousTerm)
+                    throw new ArgumentException($"Entry term {entry.Term} is lower than the preceding term {previousTerm}.", nameof(entries));
+                previousTerm = entry.Term;
+                expected++;
+            }
+
+            var startLength = _entries.Length;
+            var newOffsets = new List<long>(entries.Count);
+            try
+            {
+                foreach (var entry in entries)
+                    newOffsets.Add(_entries.Append(EncodeEntry(entry)));
+                _entries.Flush();
+            }
+            catch
+            {
+                _entries.TruncateTo(startLength);
+                throw;
+            }
+
+            _offsets.AddRange(newOffsets);
+            foreach (var entry in entries)
+                _terms.Add(entry.Term);
+        }
+    }
+
+    public RaftLogEntry? GetEntry(long index)
+    {
+        lock (_gate)
+        {
+            ThrowIfDisposed();
+            return index >= 1 && index <= _offsets.Count ? ReadEntry(index) : null;
+        }
+    }
+
+    public IReadOnlyList<RaftLogEntry> GetEntriesFrom(long startIndex, int maxCount)
+    {
+        lock (_gate)
+        {
+            ThrowIfDisposed();
+            var result = new List<RaftLogEntry>();
+            for (var index = Math.Max(startIndex, 1); index <= _offsets.Count && result.Count < maxCount; index++)
+                result.Add(ReadEntry(index));
+            return result;
+        }
+    }
+
+    /// <summary>Removes <paramref name="fromIndex"/> and everything after it.</summary>
+    public void TruncateFrom(long fromIndex)
+    {
+        lock (_gate)
+        {
+            ThrowIfDisposed();
+            fromIndex = Math.Max(fromIndex, 1);
+            if (fromIndex > _offsets.Count)
+                return;
+
+            var position = (int)(fromIndex - 1);
+            _entries.TruncateTo(_offsets[position]);
+            _offsets.RemoveRange(position, _offsets.Count - position);
+            _terms.RemoveRange(position, _terms.Count - position);
+        }
+    }
+
+    /// <summary>Persists the term and vote together. Returns only once durable.</summary>
+    public void PersistState(long currentTerm, string? votedFor)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(currentTerm);
+
+        lock (_gate)
+        {
+            ThrowIfDisposed();
+            var vote = votedFor is null ? [] : Encoding.UTF8.GetBytes(votedFor);
+            var payload = new byte[9 + vote.Length];
+            BinaryPrimitives.WriteInt64LittleEndian(payload, currentTerm);
+            payload[8] = votedFor is null ? (byte)0 : (byte)1;
+            vote.CopyTo(payload.AsSpan(9));
+
+            var startLength = _state.Length;
+            try
+            {
+                _state.Append(payload);
+                _state.Flush();
+            }
+            catch
+            {
+                _state.TruncateTo(startLength);
+                throw;
+            }
+
+            _hardState = new RaftHardState(currentTerm, votedFor);
+        }
+    }
+
+    public RaftHardState? LoadState()
+    {
+        lock (_gate)
+        {
+            ThrowIfDisposed();
+            return _hardState;
+        }
+    }
+
+    public void Dispose()
+    {
+        lock (_gate)
+        {
+            if (_disposed)
+                return;
+            _disposed = true;
+            _entries.Dispose();
+            _state.Dispose();
+        }
+    }
+
+    private void ThrowIfDisposed() => ObjectDisposedException.ThrowIf(_disposed, this);
+
+    private RaftLogEntry ReadEntry(long index) => DecodeEntry(_entries.Read(_offsets[(int)(index - 1)]));
+
+    private static byte[] EncodeEntry(RaftLogEntry entry)
+    {
+        var buffer = new byte[EntryHeader + entry.Data.Length];
+        BinaryPrimitives.WriteInt64LittleEndian(buffer, entry.Index);
+        BinaryPrimitives.WriteInt64LittleEndian(buffer.AsSpan(8), entry.Term);
+        BinaryPrimitives.WriteInt64LittleEndian(buffer.AsSpan(16), entry.TimestampMs);
+        buffer[24] = entry.Type;
+        entry.Data.Span.CopyTo(buffer.AsSpan(EntryHeader));
+        return buffer;
+    }
+
+    private static RaftLogEntry DecodeEntry(ReadOnlySpan<byte> payload)
+    {
+        if (payload.Length < EntryHeader)
+            throw new InvalidDataException($"Log entry is {payload.Length} bytes, shorter than its {EntryHeader}-byte header.");
+
+        return new RaftLogEntry(
+            BinaryPrimitives.ReadInt64LittleEndian(payload),
+            BinaryPrimitives.ReadInt64LittleEndian(payload[8..]),
+            BinaryPrimitives.ReadInt64LittleEndian(payload[16..]),
+            payload[24],
+            payload[EntryHeader..].ToArray());
+    }
+
+    private static RaftHardState DecodeState(ReadOnlySpan<byte> payload)
+    {
+        if (payload.Length < 9)
+            throw new InvalidDataException("Hard-state record is too short.");
+
+        var term = BinaryPrimitives.ReadInt64LittleEndian(payload);
+        return new RaftHardState(term, payload[8] == 0 ? null : Encoding.UTF8.GetString(payload[9..]));
+    }
+}

@@ -1,0 +1,30 @@
+<Project>
+  <PropertyGroup>
+    <!-- $(NETCoreSdkVersion) is not defined this early, so read the SDK major version from its install path.
+         net11.0 is added automatically once an 11.x SDK is in use. -->
+    <SdkDirectory>$(MSBuildExtensionsPath.TrimEnd('/').TrimEnd('\'))</SdkDirectory>
+    <SdkMajorVersion>$([System.IO.Path]::GetFileName('$(SdkDirectory)').Split('.')[0])</SdkMajorVersion>
+    <TargetFrameworks>net10.0</TargetFrameworks>
+    <TargetFrameworks Condition="'$(SdkMajorVersion)' != '' And $(SdkMajorVersion) &gt;= 11">net10.0;net11.0</TargetFrameworks>
+    <LangVersion>preview</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+    <AnalysisLevel>latest-recommended</AnalysisLevel>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <Authors>Endpoint Systems</Authors>
+    <Company>Endpoint Systems</Company>
+    <Product>PhoenixKv</Product>
+    <Copyright>Copyright © Endpoint Systems 2026. All rights reserved.</Copyright>
+    <RepositoryType>git</RepositoryType>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <DebugType>embedded</DebugType>
+    <Deterministic>true</Deterministic>
+  </PropertyGroup>
+</Project>

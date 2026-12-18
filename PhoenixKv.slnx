@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/PhoenixKv/PhoenixKv.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/PhoenixKv.Conformance/PhoenixKv.Conformance.csproj" />
+  </Folder>
+</Solution>

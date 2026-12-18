@@ -1,0 +1,40 @@
+# PhoenixKv
+
+A managed (C#, NativeAOT-friendly) ordered key-value storage engine intended to replace native LMDB
+behind PhoenixmlDb's storage layer.
+
+## Design decisions
+
+- **Single process, multi-threaded.** One writer at a time plus lock-free MVCC snapshot readers.
+  Multi-device sharing is handled by Raft replication over gRPC, so there is no cross-process
+  locking or shared-memory reader table.
+- **Logical compatibility, not file compatibility.** LMDB (through LightningDB) is the *oracle* for
+  observable behaviour; the on-disk format is our own. Existing LMDB data would need an export/import tool.
+- **Duplicates are (key, value) pairs** ordered by key and then value, for the secondary indexes that
+  use `DUPSORT` today. Values in duplicate databases are 1..511 bytes.
+- **Targets:** `net10.0`, plus `net11.0` automatically when an 11.x SDK is installed.
+
+## Layout
+
+| Path | Purpose |
+|---|---|
+| `src/PhoenixKv` | The engine contract (`IKvEngine`, `IKvTransaction`, `IKvCursor`) and, later, the engine |
+| `tests/PhoenixKv.Conformance` | Contract tests and the differential fuzzer |
+| `tests/.../Engines/Model*` | Naive in-memory reference engine (executable spec) |
+| `tests/.../Engines/Lightning*` | LightningDB adapter used as the oracle |
+
+## Testing
+
+```sh
+dotnet test
+PHOENIXKV_FUZZ_SEEDS=1500 dotnet test   # longer soak
+```
+
+`KvEngineConformanceTests` runs against both the model and LMDB. `DifferentialFuzzTests` runs the same
+seeded random operation sequence on both and reports the first diverging trace line. Any new engine
+should be added as another subclass of the conformance suite and another side of the fuzzer.
+
+## Contract points discovered via the oracle
+
+- Empty values are rejected in duplicate databases (`MDB_BAD_VALSIZE`).
+- `NoOverwrite` in a duplicate database fails when the key exists, regardless of value.

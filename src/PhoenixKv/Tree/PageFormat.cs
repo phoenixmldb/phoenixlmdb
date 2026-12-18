@@ -28,6 +28,7 @@ internal static class PageFormat
     public const byte Leaf = 1;
     public const byte Branch = 2;
     public const byte Overflow = 3;
+    public const byte Meta = 4;
 
     public const byte InlineValue = 0;
     public const byte OverflowValue = 1;

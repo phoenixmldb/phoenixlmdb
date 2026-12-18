@@ -1,4 +1,5 @@
 using PhoenixKv.Conformance.Engines;
+using PhoenixKv.Engine;
 
 namespace PhoenixKv.Conformance;
 
@@ -32,6 +33,47 @@ public sealed class LightningEngineConformanceTests : KvEngineConformanceTests
 
         Engine.Dispose();
         using var reopened = new LightningKvEngine(_directory);
+        var again = reopened.OpenDatabase("persist", new KvDatabaseOptions { AllowDuplicates = true });
+        using var reader = reopened.BeginTransaction();
+        using var cursor = reader.CreateCursor(again);
+        var values = new List<string>();
+        for (var ok = cursor.SetKey(B("k")); ok; ok = cursor.MoveNextDuplicate())
+            values.Add(S(cursor.Value));
+
+        Assert.Equal(["1", "2"], values);
+    }
+}
+
+public sealed class ManagedMemoryEngineConformanceTests : KvEngineConformanceTests
+{
+    protected override IKvEngine CreateEngine() => ManagedKvEngine.OpenInMemory();
+}
+
+public sealed class ManagedFileEngineConformanceTests : KvEngineConformanceTests
+{
+    private readonly string _directory = TestDirectory.Create();
+
+    protected override IKvEngine CreateEngine() => ManagedKvEngine.Open(Path.Combine(_directory, "data.pkv"));
+
+    public override void Dispose()
+    {
+        base.Dispose();
+        TestDirectory.Delete(_directory);
+    }
+
+    [Fact]
+    public void Committed_data_survives_reopening_the_file()
+    {
+        var db = Engine.OpenDatabase("persist", new KvDatabaseOptions { AllowDuplicates = true });
+        using (var tx = Engine.BeginTransaction(KvTransactionMode.Write))
+        {
+            tx.Put(db, B("k"), B("1"));
+            tx.Put(db, B("k"), B("2"));
+            tx.Commit();
+        }
+
+        Engine.Dispose();
+        using var reopened = ManagedKvEngine.Open(Path.Combine(_directory, "data.pkv"));
         var again = reopened.OpenDatabase("persist", new KvDatabaseOptions { AllowDuplicates = true });
         using var reader = reopened.BeginTransaction();
         using var cursor = reader.CreateCursor(again);

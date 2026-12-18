@@ -257,4 +257,32 @@ public sealed class DifferentialFuzzTests : IDisposable
 
         Assert.Equal(expected.Count, actual.Count);
     }
+
+    [Theory]
+    [MemberData(nameof(Seeds))]
+    public void Model_and_managed_engine_produce_identical_traces(int seed)
+    {
+        const int Steps = 400;
+        List<string> expected;
+        using (var model = new ModelKvEngine())
+            expected = DifferentialFuzzer.Run(model, seed, Steps);
+
+        List<string> actual;
+        using (var managed = PhoenixKv.Engine.ManagedKvEngine.Open(Path.Combine(_directory, $"managed-{seed}.pkv")))
+            actual = DifferentialFuzzer.Run(managed, seed, Steps);
+
+        for (var i = 0; i < Math.Min(expected.Count, actual.Count); i++)
+        {
+            if (expected[i] != actual[i])
+            {
+                var from = Math.Max(0, i - 3);
+                Assert.Fail(
+                    $"seed {seed}: first divergence at trace line {i}\n" +
+                    string.Join('\n', expected.Skip(from).Take(i - from).Select(l => "  both:    " + l)) +
+                    $"\n  model:   {expected[i]}\n  managed: {actual[i]}");
+            }
+        }
+
+        Assert.Equal(expected.Count, actual.Count);
+    }
 }

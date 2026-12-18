@@ -7,7 +7,7 @@ namespace PhoenixKv.Tree;
 /// when it is read from disk. Pages are not memory-mapped, so an I/O error surfaces as an exception
 /// instead of crashing the process.
 /// </summary>
-public sealed class FilePageStore : IPageWriter, IDisposable
+public sealed class FilePageStore : IPageWriter, IPageFile
 {
     private readonly SafeFileHandle _handle;
     private readonly int _capacity;
@@ -24,9 +24,12 @@ public sealed class FilePageStore : IPageWriter, IDisposable
         _capacity = cachePages;
         _handle = File.OpenHandle(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read);
         var length = RandomAccess.GetLength(_handle);
-        if (length % pageSize != 0)
-            throw new InvalidDataException($"File length {length} is not a multiple of the {pageSize}-byte page size.");
         _pageCount = length / pageSize;
+        if (length % pageSize != 0)
+        {
+            // A partial trailing page can only come from a write that was interrupted by a crash.
+            RandomAccess.SetLength(_handle, _pageCount * pageSize);
+        }
     }
 
     public int PageSize { get; }
@@ -53,9 +56,9 @@ public sealed class FilePageStore : IPageWriter, IDisposable
 
         lock (_gate)
         {
-            if (pageNumber < 0 || pageNumber >= _pageCount)
-                throw new ArgumentOutOfRangeException(nameof(pageNumber));
+            ArgumentOutOfRangeException.ThrowIfNegative(pageNumber);
             RandomAccess.Write(_handle, page, pageNumber * PageSize);
+            _pageCount = Math.Max(_pageCount, pageNumber + 1);
             if (_cache.Remove(pageNumber, out var node))
                 _lru.Remove(node);
         }

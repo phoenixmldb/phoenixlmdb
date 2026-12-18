@@ -43,3 +43,12 @@ should be added as another subclass of the conformance suite and another side of
 
 - Empty values are rejected in duplicate databases (`MDB_BAD_VALSIZE`).
 - `NoOverwrite` in a duplicate database fails when the key exists, regardless of value.
+
+## Benchmarks
+
+`benchmarks/PhoenixKv.Benchmarks` compares `ManagedKvEngine` with LightningDB (both fully durable) using BenchmarkDotNet.
+Point `PHOENIXKV_BENCH_DIR` at a real disk (tmpfs makes fsync free):
+
+```
+PHOENIXKV_BENCH_DIR=~/.cache/pkv-bench dotnet run -c Release -f net10.0 --project benchmarks/PhoenixKv.Benchmarks -- --filter '*ReadBenchmarks*'
+```

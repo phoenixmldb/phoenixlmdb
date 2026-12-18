@@ -3,6 +3,9 @@
     <Project Path="src/PhoenixKv.Raft/PhoenixKv.Raft.csproj" />
     <Project Path="src/PhoenixKv/PhoenixKv.csproj" />
   </Folder>
+  <Folder Name="/benchmarks/">
+    <Project Path="benchmarks/PhoenixKv.Benchmarks/PhoenixKv.Benchmarks.csproj" />
+  </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/PhoenixKv.Conformance/PhoenixKv.Conformance.csproj" />
     <Project Path="tests/PhoenixKv.Raft.Tests/PhoenixKv.Raft.Tests.csproj" />

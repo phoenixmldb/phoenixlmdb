@@ -63,6 +63,18 @@ internal static class PageFormat
     public static int CellOffset(ReadOnlySpan<byte> page, int index) =>
         BinaryPrimitives.ReadUInt16LittleEndian(page[(HeaderSize + (2 * index))..]);
 
+    public static ReadOnlySpan<byte> LeafKey(ReadOnlySpan<byte> page, int index)
+    {
+        var offset = CellOffset(page, index);
+        return page.Slice(offset + LeafCellFixed, BinaryPrimitives.ReadUInt16LittleEndian(page[offset..]));
+    }
+
+    public static ReadOnlySpan<byte> BranchKey(ReadOnlySpan<byte> page, int index)
+    {
+        var offset = CellOffset(page, index);
+        return page.Slice(offset + BranchCellFixed, BinaryPrimitives.ReadUInt16LittleEndian(page[offset..]));
+    }
+
     public static void ReadLeafCell(
         ReadOnlySpan<byte> page, int index, out ReadOnlySpan<byte> key, out byte flags, out int valueLength, out ReadOnlySpan<byte> payload)
     {

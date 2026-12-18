@@ -47,8 +47,7 @@ public sealed class BTreeReader(IPageReader pages, TreeInfo info)
                 while (low < high)
                 {
                     var mid = (low + high) >>> 1;
-                    PageFormat.ReadLeafCell(page, mid, out var entryKey, out _, out _, out _);
-                    if (entryKey.SequenceCompareTo(key) < 0)
+                    if (PageFormat.LeafKey(page, mid).SequenceCompareTo(key) < 0)
                         low = mid + 1;
                     else
                         high = mid;
@@ -71,8 +70,7 @@ public sealed class BTreeReader(IPageReader pages, TreeInfo info)
             while (lo <= hi)
             {
                 var mid = (lo + hi) >>> 1;
-                PageFormat.ReadBranchCell(page, mid, out var separator, out _, out _);
-                if (separator.SequenceCompareTo(key) <= 0)
+                if (PageFormat.BranchKey(page, mid).SequenceCompareTo(key) <= 0)
                 {
                     child = mid;
                     lo = mid + 1;

@@ -15,6 +15,8 @@ public sealed partial class FilePageStore : IPageWriter, IPageFile, IRefreshable
     private readonly int _capacity;
     private readonly Lock _gate = new();
     private readonly ConcurrentDictionary<long, CachedPage> _cache = new();
+    private readonly CachedPage?[] _slots;
+    private readonly int _slotMask;
     private readonly Queue<long> _clock = new();
     private readonly List<ReadOnlyMemory<byte>> _gather = [];
     private long _pageCount;
@@ -25,6 +27,11 @@ public sealed partial class FilePageStore : IPageWriter, IPageFile, IRefreshable
         ArgumentOutOfRangeException.ThrowIfLessThan(cachePages, 1);
         PageSize = pageSize;
         _capacity = cachePages;
+        var slots = 16;
+        while (slots < cachePages * 2)
+            slots <<= 1;
+        _slots = new CachedPage?[slots];
+        _slotMask = slots - 1;
         _handle = readOnly
             ? File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)
             : File.OpenHandle(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.ReadWrite);
@@ -64,7 +71,7 @@ public sealed partial class FilePageStore : IPageWriter, IPageFile, IRefreshable
             ArgumentOutOfRangeException.ThrowIfNegative(pageNumber);
             RandomAccess.Write(_handle, page, pageNumber * PageSize);
             _pageCount = Math.Max(_pageCount, pageNumber + 1);
-            _cache.TryRemove(pageNumber, out _);
+            CacheRemove(pageNumber);
         }
     }
 
@@ -84,7 +91,7 @@ public sealed partial class FilePageStore : IPageWriter, IPageFile, IRefreshable
             for (var i = 0; i < count; i++)
             {
                 var number = firstPage + i;
-                _cache[number] = new CachedPage(pages.Slice(i * PageSize, PageSize).ToArray());
+                CacheSet(number, pages.Slice(i * PageSize, PageSize).ToArray());
                 _clock.Enqueue(number);
             }
 
@@ -104,7 +111,7 @@ public sealed partial class FilePageStore : IPageWriter, IPageFile, IRefreshable
             foreach (var number in _cache.Keys)
             {
                 if (number >= pageCount)
-                    _cache.TryRemove(number, out _);
+                    CacheRemove(number);
             }
         }
     }
@@ -129,7 +136,7 @@ public sealed partial class FilePageStore : IPageWriter, IPageFile, IRefreshable
 
             for (var i = 0; i < pages.Count; i++)
             {
-                _cache[firstPage + i] = new CachedPage(pages[i]);
+                CacheSet(firstPage + i, pages[i]);
                 _clock.Enqueue(firstPage + i);
             }
 
@@ -139,9 +146,18 @@ public sealed partial class FilePageStore : IPageWriter, IPageFile, IRefreshable
 
     public ReadOnlyMemory<byte> ReadPage(long pageNumber)
     {
+        var slot = Volatile.Read(ref _slots[(int)pageNumber & _slotMask]);
+        if (slot is not null && slot.Number == pageNumber)
+        {
+            if (!slot.Referenced)
+                slot.Referenced = true;
+            return slot.Data;
+        }
+
         if (_cache.TryGetValue(pageNumber, out var hit))
         {
-            hit.Referenced = true;
+            if (!hit.Referenced)
+                hit.Referenced = true;
             return hit.Data;
         }
 
@@ -154,7 +170,7 @@ public sealed partial class FilePageStore : IPageWriter, IPageFile, IRefreshable
                 return hit.Data;
 
             var data = ReadFromDisk(pageNumber);
-            _cache[pageNumber] = new CachedPage(data);
+            CacheSet(pageNumber, data);
             _clock.Enqueue(pageNumber);
             Evict();
             return data;
@@ -172,6 +188,7 @@ public sealed partial class FilePageStore : IPageWriter, IPageFile, IRefreshable
         lock (_gate)
         {
             _cache.Clear();
+            Array.Clear(_slots);
             _clock.Clear();
         }
     }
@@ -263,13 +280,32 @@ public sealed partial class FilePageStore : IPageWriter, IPageFile, IRefreshable
             }
             else
             {
-                _cache.TryRemove(page, out _);
+                CacheRemove(page);
             }
         }
     }
 
-    private sealed class CachedPage(byte[] data)
+    // Writers hold _gate. The direct-mapped slot array lets hits skip the dictionary; a slot is always
+    // cleared when its page leaves _cache, so a slot hit is never stale.
+    private void CacheSet(long number, byte[] data)
     {
+        var entry = new CachedPage(number, data);
+        _cache[number] = entry;
+        Volatile.Write(ref _slots[(int)number & _slotMask], entry);
+    }
+
+    private void CacheRemove(long number)
+    {
+        _cache.TryRemove(number, out _);
+        ref var slot = ref _slots[(int)number & _slotMask];
+        if (slot is not null && slot.Number == number)
+            Volatile.Write(ref slot, null);
+    }
+
+    private sealed class CachedPage(long number, byte[] data)
+    {
+        public long Number { get; } = number;
+
         public byte[] Data { get; } = data;
 
         public volatile bool Referenced;

@@ -37,6 +37,41 @@ public class PageEditTests
         }
     }
 
+    [Fact]
+    public void In_place_splice_matches_a_list_model_for_random_edits()
+    {
+        var random = new Random(23);
+        var model = new List<byte[]> { Cell(random) };
+        var page = Build(model);
+        var offsets = new byte[PageSize];
+
+        for (var step = 0; step < 5000; step++)
+        {
+            var index = random.Next(model.Count + 1);
+            var remove = random.Next(Math.Min(3, model.Count - index + 1));
+            var cell = random.Next(4) == 0 ? [] : Cell(random);
+            var second = cell.Length > 0 && random.Next(4) == 0 ? Cell(random) : [];
+
+            var expected = new List<byte[]>(model);
+            expected.RemoveRange(index, remove);
+            var at = index;
+            foreach (var c in new[] { cell, second }.Where(c => c.Length > 0))
+                expected.Insert(at++, c);
+
+            var fits = Size(expected) <= PageSize && expected.Count > 0;
+            var before = (byte[])page.Clone();
+            Assert.Equal(fits, PageEdit.TrySpliceInPlace(page, index, remove, cell, offsets, second));
+            if (!fits)
+            {
+                Assert.Equal(before, page);
+                continue;
+            }
+
+            model = expected;
+            Assert.Equal(Build(model), page);
+        }
+    }
+
     // Leaf cells with an inline value: [keyLen u16][flags 0][valueLen u32][key][value].
     private static byte[] Cell(Random random)
     {

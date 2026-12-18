@@ -6,7 +6,7 @@ namespace PhoenixKv.Tree;
 /// A page written by this transaction was never visible to any snapshot, so it can be rewritten or
 /// recycled at once; a committed page can only be queued for freeing.
 /// </summary>
-internal sealed class WritePages(IPageReader committed, long nextPage, IEnumerable<long> reusable) : IPageReader
+internal sealed class WritePages(IPageReader committed, long nextPage, IEnumerable<long> reusable, PagePool? pool = null) : IPageReader
 {
     private readonly Dictionary<long, byte[]> _dirty = [];
     private readonly SortedSet<long> _pool = new(reusable);
@@ -25,6 +25,23 @@ internal sealed class WritePages(IPageReader committed, long nextPage, IEnumerab
 
     public ReadOnlyMemory<byte> ReadPage(long pageNumber) =>
         _dirty.TryGetValue(pageNumber, out var page) ? page : committed.ReadPage(pageNumber);
+
+    /// <summary>A page-sized buffer with unspecified contents; the caller must overwrite all of it.</summary>
+    public byte[] Rent() => pool?.Rent() ?? new byte[PageSize];
+
+    /// <summary>Gives back a buffer from <see cref="Rent"/> that was never written to this object.</summary>
+    public void Return(byte[] page) => pool?.Return(page);
+
+    /// <summary>Recycles every dirty buffer. Call once the transaction has committed or aborted.</summary>
+    public void Release()
+    {
+        if (pool is null)
+            return;
+
+        foreach (var page in _dirty.Values)
+            pool.Return(page);
+        _dirty.Clear();
+    }
 
     public byte[]? TryGetDirty(long pageNumber) => _dirty.GetValueOrDefault(pageNumber);
 

@@ -268,6 +268,9 @@ internal sealed class ManagedKvTransaction : IKvTransaction
         if (_pages is null)
             _engine.EndRead(_snapshot.TxnId);
         else
+        {
+            _pages.Release();
             _engine.EndWrite();
+        }
     }
 }

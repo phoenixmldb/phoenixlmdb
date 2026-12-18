@@ -42,6 +42,7 @@ public sealed partial class ManagedKvEngine : IKvEngine
         ArgumentNullException.ThrowIfNull(file);
         PageFormat.ValidatePageSize(file.PageSize);
         _file = file;
+        _pagePool = new PagePool(file.PageSize);
         _coordinator = coordinator;
         _readOnly = readOnly;
         try
@@ -193,7 +194,7 @@ public sealed partial class ManagedKvEngine : IKvEngine
                 floor = Math.Min(floor, external);
 
             var reusable = _pending.Where(e => e.TxnId <= floor).SelectMany(e => e.Pages);
-            return new ManagedKvTransaction(this, snapshot, new WritePages(_file, _nextPage, reusable), floor);
+            return new ManagedKvTransaction(this, snapshot, new WritePages(_file, _nextPage, reusable, _pagePool), floor);
         }
         catch
         {
@@ -364,6 +365,8 @@ public sealed partial class ManagedKvEngine : IKvEngine
     }
 
     private const int MaxRunPages = 256;
+
+    private readonly PagePool _pagePool;
 
     /// <summary>Seals dirty pages and writes them in page order, merging consecutive page numbers into one write.</summary>
     private void WriteDirty(WritePages pages)

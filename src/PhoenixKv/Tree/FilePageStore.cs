@@ -77,8 +77,16 @@ public sealed class FilePageStore : IPageWriter, IPageFile, IRefreshablePageFile
             RandomAccess.Write(_handle, pages, firstPage * PageSize);
             var count = pages.Length / PageSize;
             _pageCount = Math.Max(_pageCount, firstPage + count);
+
+            // Write-through: the next transaction usually reads the pages this one just wrote.
             for (var i = 0; i < count; i++)
-                _cache.TryRemove(firstPage + i, out _);
+            {
+                var number = firstPage + i;
+                _cache[number] = new CachedPage(pages.Slice(i * PageSize, PageSize).ToArray());
+                _clock.Enqueue(number);
+            }
+
+            Evict();
         }
     }
 

@@ -184,4 +184,74 @@ internal static class PageEdit
         BinaryPrimitives.WriteUInt16LittleEndian(dest[PageFormat.HeaderSize..], (ushort)offset);
         cell.CopyTo(dest[offset..]);
     }
+
+    /// <summary>
+    /// <see cref="TrySplice"/> applied directly to <paramref name="page"/>: only the cells after the edit are moved.
+    /// Returns false, leaving the page unchanged, when the result would not fit or would be empty.
+    /// <paramref name="offsets"/> is scratch space of at least two bytes per cell.
+    /// </summary>
+    public static bool TrySpliceInPlace(
+        Span<byte> page, int index, int remove, ReadOnlySpan<byte> newCell, Span<byte> offsets, ReadOnlySpan<byte> secondCell = default)
+    {
+        var count = PageFormat.Count(page);
+        var insert = (newCell.IsEmpty ? 0 : 1) + (secondCell.IsEmpty ? 0 : 1);
+        var newCount = count - remove + insert;
+        if (newCount == 0)
+            return false;
+
+        var start = PageFormat.HeaderSize + (2 * count);
+        var end = PageFormat.CellOffset(page, count - 1) + CellSize(page, count - 1);
+        var tailStart = index + remove < count ? PageFormat.CellOffset(page, index + remove) : end;
+        var headEnd = index < count ? PageFormat.CellOffset(page, index) : end;
+
+        var newStart = PageFormat.HeaderSize + (2 * newCount);
+        var newTailStart = newStart + (headEnd - start) + newCell.Length + secondCell.Length;
+        var newEnd = newTailStart + (end - tailStart);
+        if (newEnd > page.Length)
+            return false;
+
+        page.Slice(PageFormat.HeaderSize, 2 * count).CopyTo(offsets);
+        var headShift = newStart - start;
+        var tailShift = newTailStart - tailStart;
+
+        // Whichever block moves right goes first so nothing is overwritten before it is moved.
+        if (tailShift > 0)
+        {
+            page[tailStart..end].CopyTo(page[newTailStart..]);
+            page[start..headEnd].CopyTo(page[newStart..]);
+        }
+        else
+        {
+            page[start..headEnd].CopyTo(page[newStart..]);
+            page[tailStart..end].CopyTo(page[newTailStart..]);
+        }
+
+        var position = newStart + (headEnd - start);
+        newCell.CopyTo(page[position..]);
+        var firstLength = newCell.Length;
+        secondCell.CopyTo(page[(position + firstLength)..]);
+
+        var slot = PageFormat.HeaderSize;
+        for (var i = 0; i < index; i++, slot += 2)
+            BinaryPrimitives.WriteUInt16LittleEndian(page[slot..], (ushort)(BinaryPrimitives.ReadUInt16LittleEndian(offsets[(2 * i)..]) + headShift));
+        if (!newCell.IsEmpty)
+        {
+            BinaryPrimitives.WriteUInt16LittleEndian(page[slot..], (ushort)position);
+            slot += 2;
+        }
+
+        if (!secondCell.IsEmpty)
+        {
+            BinaryPrimitives.WriteUInt16LittleEndian(page[slot..], (ushort)(position + firstLength));
+            slot += 2;
+        }
+
+        for (var i = index + remove; i < count; i++, slot += 2)
+            BinaryPrimitives.WriteUInt16LittleEndian(page[slot..], (ushort)(BinaryPrimitives.ReadUInt16LittleEndian(offsets[(2 * i)..]) + tailShift));
+
+        BinaryPrimitives.WriteUInt16LittleEndian(page[2..], (ushort)newCount);
+        if (newEnd < end)
+            page[newEnd..end].Clear();
+        return true;
+    }
 }

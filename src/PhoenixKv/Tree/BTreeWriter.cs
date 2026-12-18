@@ -33,6 +33,7 @@ internal sealed class BTreeWriter(WritePages pages)
     private int _added;
     private byte[]? _scratch;
     private byte[]? _cellScratch;
+    private byte[]? _offsetScratch;
 
     private int PageSize => pages.PageSize;
 
@@ -326,26 +327,54 @@ internal sealed class BTreeWriter(WritePages pages)
         ReadOnlySpan<byte> secondCell = default)
     {
         nodes = null!;
-        var scratch = _scratch ??= new byte[PageSize];
-        if (!PageEdit.TrySplice(src, index, remove, newCell, scratch, secondCell))
+        if (pages.TryGetDirty(old) is { } dirty)
+        {
+            var sameFirst = index > 0 || FirstCellKept(dirty, remove, newCell, dups);
+            if (!PageEdit.TrySpliceInPlace(dirty, index, remove, newCell, _offsetScratch ??= new byte[PageSize], secondCell))
+                return false;
+
+            nodes = sameFirst ? Unchanged : [FirstNode(dirty, old, dups)];
+            return true;
+        }
+
+        var target = pages.Rent();
+        if (!PageEdit.TrySplice(src, index, remove, newCell, target, secondCell))
+        {
+            pages.Return(target);
+            return false;
+        }
+
+        pages.Free(old);
+        var number = pages.Allocate();
+        pages.Write(number, target);
+        nodes = [FirstNode(target, number, dups)];
+        return true;
+    }
+
+    /// <summary>Whether an edit at index 0 leaves the page's first cell equal (as far as its parent separator cares).</summary>
+    private static bool FirstCellKept(ReadOnlySpan<byte> page, int remove, ReadOnlySpan<byte> newCell, bool dups)
+    {
+        if (remove == 0 || newCell.IsEmpty)
             return false;
 
-        var reuse = pages.IsDirty(old);
-        if (!reuse)
-            pages.Free(old);
+        var old = page.Slice(PageFormat.CellOffset(page, 0), PageEdit.CellSize(page, 0));
+        if (page[0] == PageFormat.Leaf)
+        {
+            if (dups)
+                return old.SequenceEqual(newCell);
 
-        var number = reuse ? old : pages.Allocate();
-        var target = reuse ? pages.TryGetDirty(old)! : new byte[PageSize];
-        scratch.CopyTo(target, 0);
-        pages.Write(number, target);
-        nodes = reuse && SameFirstCell(src, scratch, dups) ? Unchanged : [FirstNode(scratch, number, dups)];
-        return true;
+            var keyLength = BinaryPrimitives.ReadUInt16LittleEndian(old);
+            return BinaryPrimitives.ReadUInt16LittleEndian(newCell) == keyLength
+                && old.Slice(PageFormat.LeafCellFixed, keyLength).SequenceEqual(newCell.Slice(PageFormat.LeafCellFixed, keyLength));
+        }
+
+        return old[..4].SequenceEqual(newCell[..4]) && old[PageFormat.BranchCellFixed..].SequenceEqual(newCell[PageFormat.BranchCellFixed..]);
     }
 
     /// <summary>Appending past the last cell of the rightmost leaf: the leaf stays as it is and the cell starts a new page.</summary>
     private List<Node> AppendLeaf(ReadOnlySpan<byte> src, long old, ReadOnlySpan<byte> cell, bool dups)
     {
-        var page = new byte[PageSize];
+        var page = pages.Rent();
         PageEdit.WriteSingle(PageFormat.Leaf, cell, page);
         var number = pages.Allocate();
         pages.Write(number, page);
@@ -359,16 +388,19 @@ internal sealed class BTreeWriter(WritePages pages)
     {
         nodes = null!;
         var scratch = _scratch ??= new byte[PageSize];
-        var rightPage = new byte[PageSize];
+        var rightPage = pages.Rent();
         if (!PageEdit.TrySplitSplice(src, index, remove, newCell, scratch, rightPage, secondCell, append))
+        {
+            pages.Return(rightPage);
             return false;
+        }
 
         var reuse = pages.IsDirty(old);
         if (!reuse)
             pages.Free(old);
 
         var leftNumber = reuse ? old : pages.Allocate();
-        var leftPage = reuse ? pages.TryGetDirty(old)! : new byte[PageSize];
+        var leftPage = reuse ? pages.TryGetDirty(old)! : pages.Rent();
         scratch.CopyTo(leftPage, 0);
         var rightNumber = pages.Allocate();
         pages.Write(leftNumber, leftPage);
@@ -460,7 +492,7 @@ internal sealed class BTreeWriter(WritePages pages)
     private Node Emit(long number, byte type, List<Cell> cells, bool dups)
     {
         // A page this transaction already owns is rebuilt in place; it is sealed once, at commit.
-        var page = pages.TryGetDirty(number) ?? new byte[PageSize];
+        var page = pages.TryGetDirty(number) ?? pages.Rent();
         Array.Clear(page);
         PageFormat.WriteHeader(page, type, cells.Count);
         var offset = PageFormat.HeaderSize + (2 * cells.Count);

@@ -3,6 +3,14 @@
 A managed (C#, NativeAOT-friendly) ordered key-value storage engine intended to replace native LMDB
 behind PhoenixmlDb's storage layer.
 
+## License
+
+PhoenixLmdb is source-available under the [Business Source License 1.1](LICENSE), not an open-source license.
+Non-production use is free. Production use is free for personal projects and for open-source projects (the exact terms
+are the Additional Use Grant in `LICENSE`); other production use needs a commercial license from Endpoint Systems:
+<https://endpointsystems.com/contact>. Each release becomes available under Apache-2.0 four years after it is
+published. Contributions are welcome under the agreement in [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## Design decisions
 
 - **Single process, multi-threaded.** One writer at a time plus lock-free MVCC snapshot readers.

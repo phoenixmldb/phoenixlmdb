@@ -11,7 +11,7 @@ namespace PhoenixKv.Engine;
 /// the previous or the new state. Pages freed by a transaction are reused only once no reader can still
 /// see them. Fsync failures or other I/O errors during a commit fault the engine for writes; reopen to recover.
 /// </remarks>
-public sealed class ManagedKvEngine : IKvEngine
+public sealed partial class ManagedKvEngine : IKvEngine
 {
     internal sealed record Snapshot(long TxnId, TreeInfo Catalog);
 

@@ -232,7 +232,7 @@ internal sealed class ManagedKvTransaction : IKvTransaction
         return bytes;
     }
 
-    private static TreeInfo DecodeTree(ReadOnlySpan<byte> bytes)
+    internal static TreeInfo DecodeTree(ReadOnlySpan<byte> bytes)
     {
         if (bytes.Length != CatalogValueSize)
             throw new InvalidDataException("Corrupt catalog entry.");

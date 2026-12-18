@@ -44,6 +44,16 @@ should be added as another subclass of the conformance suite and another side of
 - Empty values are rejected in duplicate databases (`MDB_BAD_VALSIZE`).
 - `NoOverwrite` in a duplicate database fails when the key exists, regardless of value.
 
+## PhoenixmlDb adapter
+
+`src/PhoenixKv.PhoenixmlDb` implements `PhoenixmlDb.Core.Storage.IStorageEngine` (`ManagedStorageEngine`) over the
+managed engine. Differences from the LMDB wrapper: Integer/Reverse key and duplicate options throw
+`NotSupportedException`; `NoOverwrite`/`NoDuplicateData` rejections throw `StorageKeyExistsException`; `Append*` is a
+plain put; `BackupTo`/`SnapshotAsync` copy the file under the writer lock and ignore `compact`;
+`ManagedStorageEngine.RestoreFromSnapshotAsync` restores a snapshot. To use it, `DocumentDatabase` and `LmdbRaftLog`
+in PhoenixmlDb must accept an injected `IStorageEngine` instead of constructing `LmdbStorageEngine`, and the
+`GetUsage()` call must go through `GetStatistics()`.
+
 ## Benchmarks
 
 `benchmarks/PhoenixKv.Benchmarks` compares `ManagedKvEngine` with LightningDB (both fully durable) using BenchmarkDotNet.

@@ -2,6 +2,7 @@
   <Folder Name="/src/">
     <Project Path="src/PhoenixKv.Raft/PhoenixKv.Raft.csproj" />
     <Project Path="src/PhoenixKv/PhoenixKv.csproj" />
+    <Project Path="src/PhoenixKv.PhoenixmlDb/PhoenixKv.PhoenixmlDb.csproj" />
   </Folder>
   <Folder Name="/benchmarks/">
     <Project Path="benchmarks/PhoenixKv.Benchmarks/PhoenixKv.Benchmarks.csproj" />
@@ -10,5 +11,6 @@
     <Project Path="tests/PhoenixKv.Conformance/PhoenixKv.Conformance.csproj" />
     <Project Path="tests/PhoenixKv.Raft.Tests/PhoenixKv.Raft.Tests.csproj" />
     <Project Path="tests/PhoenixKv.Tests/PhoenixKv.Tests.csproj" />
+    <Project Path="tests/PhoenixKv.PhoenixmlDb.Tests/PhoenixKv.PhoenixmlDb.Tests.csproj" />
   </Folder>
 </Solution>

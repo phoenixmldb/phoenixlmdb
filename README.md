@@ -19,6 +19,8 @@ behind PhoenixmlDb's storage layer.
 | Path | Purpose |
 |---|---|
 | `src/PhoenixKv` | The engine contract (`IKvEngine`, `IKvTransaction`, `IKvCursor`) and, later, the engine |
+| `src/PhoenixKv.Raft` | Managed Raft log and hard state (term/vote): CRC-framed append-only files, fsync before return, torn-tail recovery |
+| `tests/PhoenixKv.Raft.Tests` | Crash-cut (every byte offset), corruption, and randomized model tests for the Raft log |
 | `tests/PhoenixKv.Conformance` | Contract tests and the differential fuzzer |
 | `tests/.../Engines/Model*` | Naive in-memory reference engine (executable spec) |
 | `tests/.../Engines/Lightning*` | LightningDB adapter used as the oracle |

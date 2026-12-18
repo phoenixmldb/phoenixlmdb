@@ -97,17 +97,30 @@ PHOENIXLMDB_BENCH_DIR=~/.cache/plmdb-bench dotnet run -c Release -f net10.0 --pr
 
 ### Results
 
-Typical figures on a Linux NVMe disk, 100k entries, both engines fully durable (`--job short`; the disk is noisy,
-so expect a few milliseconds either way):
+Managed vs. Lightning (LMDB), Linux NVMe, 100k entries, both engines fully durable, BenchmarkDotNet `--job short`.
+The disk is noisy; treat anything within ~15% as a tie. Ratio is Managed / Lightning, so below 1.0 means Managed is
+faster. **Update this table whenever the engine changes** (last run: 2026-12-18, commit `ad50338`).
 
-| Workload | Managed | Lightning |
-|---|---|---|
-| 100k random puts, one transaction | ~52 ms | ~48 ms |
-| 100k sequential puts | ~35 ms | ~34 ms |
-| 100k puts into a duplicate database (10k keys x 10) | ~56 ms | ~54 ms |
-| Overwrite 100k keys x 3 commits | ~175-185 ms | ~140-160 ms |
-| 200 durable single-put commits | about equal (bound by the device's sync time) | |
-| 100k read transactions, one get each | ~48 ms, 99 B each | ~33 ms, 122 B each |
+Regenerate with
+`PHOENIXLMDB_BENCH_DIR=<dir on the target disk> dotnet run -c Release -f net10.0 --project benchmarks/PhoenixLmdb.Benchmarks -- --filter '*' --job short`.
+
+| Category | Managed | Lightning | Ratio |
+|---|---|---|---|
+| 100k random puts, one transaction | 68 ms | 48 ms | 1.4 |
+| 100k sequential puts | 42 ms | 31 ms | 1.3 |
+| 100k puts into a duplicate database (10k keys x 10) | 55 ms | 51 ms | 1.1 |
+| Overwrite 100k keys x 3 commits | 208 ms | 154 ms | 1.35 |
+| 200 durable single-put commits | 2.61 s | 2.48 s | 1.05 (device-bound) |
+| Churn, then 200 durable single-put commits | 2.70 s | 2.70 s | 1.0 |
+| 100k read transactions, one get each | 45 ms | 39 ms | 1.15 |
+| 100k point gets in one read transaction | 40 ms | 18 ms | 2.2 |
+| Full forward scan, 100k keys | 1.28 ms | 0.80 ms | 1.6 |
+| Duplicate-database cursor scan, 100k pairs | 1.09 ms | 0.88 ms | 1.25 |
+| 10k range seeks + 10 steps each | 4.1 ms | 3.1 ms | 1.3 |
+| 4 threads x 25k point gets | 7.1 ms | 4.8 ms | 1.5 |
+
+Allocation: a read transaction costs about 100 B (Lightning: 128 B); scans allocate 800 B per run (Lightning: 304 B).
+Known gaps: in-transaction point gets and scans are the largest deficit, and where optimization effort should go next.
 
 ### Tuning
 

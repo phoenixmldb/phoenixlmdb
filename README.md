@@ -22,7 +22,7 @@ behind PhoenixmlDb's storage layer.
 | `src/PhoenixKv.Raft` | Managed Raft log and hard state (term/vote): CRC-framed append-only files, fsync before return, torn-tail recovery |
 | `src/PhoenixKv/Tree` | Page format, page stores (memory, file+LRU), immutable bulk builder, B+tree reader and cursor |
 | `src/PhoenixKv/Engine` | `ManagedKvEngine`: copy-on-write B+tree, alternating meta pages with atomic commit, reader-aware free list, named plain/duplicate databases |
-| `tests/PhoenixKv.Tests` | Tree tests: reference-cursor differential, overflow values, multi-level trees, file corruption |
+| `tests/PhoenixKv.Tests` | Tree tests (reference-cursor differential, overflow values, multi-level trees, file corruption) and crash-injection tests (crash at every write/flush with whole/lost/torn page outcomes) |
 | `tests/PhoenixKv.Raft.Tests` | Crash-cut (every byte offset), corruption, and randomized model tests for the Raft log |
 | `tests/PhoenixKv.Conformance` | Contract tests and the differential fuzzer |
 | `tests/.../Engines/Model*` | Naive in-memory reference engine (executable spec) |

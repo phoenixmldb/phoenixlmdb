@@ -122,6 +122,11 @@ Regenerate with
 Allocation: a read transaction costs about 100 B (Lightning: 128 B); scans allocate 800 B per run (Lightning: 304 B).
 Known gaps: puts and overwrites (1.3-1.4x). Most of the put gap is JIT warm-up in a fresh process, not steady-state
 speed: with the settings under Tuning, a warmed bulk load of 100k random puts is about 55-60 ms against Lightning's 45-50 ms.
+What remains is inherent to the design: a sampling profile of warmed overwrites shows about 38% in the tree descent
+itself (cache misses on scattered page arrays), 18% in allocating the 4 KB copy-on-write pages, 13% in key comparison and
+10% in copying pages. Skipping the cell shuffle for same-size overwrites and larger GC budgets were both tried and made no
+measurable difference. Two larger changes could close part of the rest: recycling page buffers, and storing cells
+end-aligned so inserts move half as many bytes.
 
 ### Tuning
 

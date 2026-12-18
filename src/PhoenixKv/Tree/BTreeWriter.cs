@@ -49,7 +49,7 @@ internal sealed class BTreeWriter(WritePages pages)
         }
         else
         {
-            nodes = PutInto(info.Root, info.Height, key, value, info.Duplicates);
+            nodes = PutInto(info.Root, info.Height, key, value, info.Duplicates, rightmost: true);
             if (nodes is null)
                 return info;
         }
@@ -113,7 +113,7 @@ internal sealed class BTreeWriter(WritePages pages)
         return info with { Root = root, Height = height, Count = count };
     }
 
-    private List<Node>? PutInto(long page, int height, ReadOnlySpan<byte> key, ReadOnlySpan<byte> value, bool dups)
+    private List<Node>? PutInto(long page, int height, ReadOnlySpan<byte> key, ReadOnlySpan<byte> value, bool dups, bool rightmost)
     {
         var data = pages.ReadPage(page);
         if (height == 1)
@@ -128,8 +128,13 @@ internal sealed class BTreeWriter(WritePages pages)
             else
                 _added++;
 
-            if (TryEdit(page, data.Span, index, exact ? 1 : 0, cellBytes, dups, out var edited)
-                || TryEditSplit(page, data.Span, index, exact ? 1 : 0, cellBytes, dups, out edited))
+            if (TryEdit(page, data.Span, index, exact ? 1 : 0, cellBytes, dups, out var edited))
+                return edited;
+
+            if (rightmost && !exact && index == PageFormat.Count(data.Span))
+                return AppendLeaf(data.Span, page, cellBytes, dups);
+
+            if (TryEditSplit(page, data.Span, index, exact ? 1 : 0, cellBytes, dups, out edited))
                 return edited;
 
             var cells = DecodeLeaf(data.Span, dups);
@@ -142,8 +147,9 @@ internal sealed class BTreeWriter(WritePages pages)
         }
 
         var childIndex = Route(data.Span, key, value, dups, out var child);
-        var replaced = PutInto(child, height - 1, key, value, dups);
-        return replaced is null || ReferenceEquals(replaced, Unchanged) ? replaced : ReplaceChild(page, data, childIndex, replaced, dups);
+        var last = childIndex == PageFormat.Count(data.Span) - 1;
+        var replaced = PutInto(child, height - 1, key, value, dups, rightmost && last);
+        return replaced is null || ReferenceEquals(replaced, Unchanged) ? replaced : ReplaceChild(page, data, childIndex, replaced, dups, rightmost && last);
     }
 
     private List<Node>? DeleteFrom(long page, int height, byte[] key, byte[]? value, bool dups)
@@ -211,14 +217,14 @@ internal sealed class BTreeWriter(WritePages pages)
         return null;
     }
 
-    private List<Node> ReplaceChild(long page, ReadOnlyMemory<byte> data, int index, List<Node> replacement, bool dups)
+    private List<Node> ReplaceChild(long page, ReadOnlyMemory<byte> data, int index, List<Node> replacement, bool dups, bool append = false)
     {
         if (replacement.Count is 1 or 2)
         {
             var first = BranchCellBytes(replacement[0]);
             var second = replacement.Count == 2 ? BranchCellBytes(replacement[1]) : [];
             if (TryEdit(page, data.Span, index, 1, first, dups, out var edited, second)
-                || TryEditSplit(page, data.Span, index, 1, first, dups, out edited, second))
+                || TryEditSplit(page, data.Span, index, 1, first, dups, out edited, second, append && replacement.Count == 2))
                 return edited;
         }
 
@@ -336,15 +342,25 @@ internal sealed class BTreeWriter(WritePages pages)
         return true;
     }
 
+    /// <summary>Appending past the last cell of the rightmost leaf: the leaf stays as it is and the cell starts a new page.</summary>
+    private List<Node> AppendLeaf(ReadOnlySpan<byte> src, long old, ReadOnlySpan<byte> cell, bool dups)
+    {
+        var page = new byte[PageSize];
+        PageEdit.WriteSingle(PageFormat.Leaf, cell, page);
+        var number = pages.Allocate();
+        pages.Write(number, page);
+        return [FirstNode(src, old, dups), FirstNode(page, number, dups)];
+    }
+
     /// <summary>Byte-level counterpart of <see cref="TryEdit"/> for an edit that overflows the page: splits it in two.</summary>
     private bool TryEditSplit(
         long old, ReadOnlySpan<byte> src, int index, int remove, ReadOnlySpan<byte> newCell, bool dups, out List<Node> nodes,
-        ReadOnlySpan<byte> secondCell = default)
+        ReadOnlySpan<byte> secondCell = default, bool append = false)
     {
         nodes = null!;
         var scratch = _scratch ??= new byte[PageSize];
         var rightPage = new byte[PageSize];
-        if (!PageEdit.TrySplitSplice(src, index, remove, newCell, scratch, rightPage, secondCell))
+        if (!PageEdit.TrySplitSplice(src, index, remove, newCell, scratch, rightPage, secondCell, append))
             return false;
 
         var reuse = pages.IsDirty(old);
@@ -375,7 +391,7 @@ internal sealed class BTreeWriter(WritePages pages)
         return s1.SequenceEqual(s2) && (!dups || v1.SequenceEqual(v2));
     }
 
-    private static Node FirstNode(byte[] page, long number, bool dups)
+    private static Node FirstNode(ReadOnlySpan<byte> page, long number, bool dups)
     {
         if (page[0] == PageFormat.Leaf)
         {

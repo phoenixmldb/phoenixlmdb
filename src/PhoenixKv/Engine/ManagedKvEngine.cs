@@ -343,11 +343,7 @@ public sealed partial class ManagedKvEngine : IKvEngine
                     pages.Write);
             }
 
-            foreach (var (number, data) in pages.Dirty.OrderBy(p => p.Key))
-            {
-                PageFormat.Seal(data);
-                _file.WritePage(number, data);
-            }
+            WriteDirty(pages);
             _file.Flush();
 
             var meta = new MetaPage(txnId, catalog, pages.NextPage, head, length);
@@ -364,6 +360,37 @@ public sealed partial class ManagedKvEngine : IKvEngine
         {
             _fault = ex;
             throw;
+        }
+    }
+
+    private const int MaxRunPages = 256;
+
+    /// <summary>Seals dirty pages and writes them in page order, merging consecutive page numbers into one write.</summary>
+    private void WriteDirty(WritePages pages)
+    {
+        var size = pages.PageSize;
+        var numbers = new long[pages.Dirty.Count];
+        var n = 0;
+        foreach (var number in pages.Dirty.Keys)
+            numbers[n++] = number;
+        Array.Sort(numbers);
+
+        var staging = new byte[Math.Min(numbers.Length, MaxRunPages) * size];
+        for (var start = 0; start < numbers.Length;)
+        {
+            var run = 1;
+            while (start + run < numbers.Length && run < MaxRunPages && numbers[start + run] == numbers[start] + run)
+                run++;
+
+            for (var i = 0; i < run; i++)
+            {
+                var data = pages.Dirty[numbers[start + i]];
+                PageFormat.Seal(data);
+                data.CopyTo(staging, i * size);
+            }
+
+            _file.WritePages(numbers[start], staging.AsSpan(0, run * size));
+            start += run;
         }
     }
 

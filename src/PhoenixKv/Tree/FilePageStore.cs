@@ -66,6 +66,22 @@ public sealed class FilePageStore : IPageWriter, IPageFile, IRefreshablePageFile
         }
     }
 
+    public void WritePages(long firstPage, ReadOnlySpan<byte> pages)
+    {
+        if (pages.Length == 0 || pages.Length % PageSize != 0)
+            throw new ArgumentException("Pages must be a whole number of pages.", nameof(pages));
+
+        lock (_gate)
+        {
+            ArgumentOutOfRangeException.ThrowIfNegative(firstPage);
+            RandomAccess.Write(_handle, pages, firstPage * PageSize);
+            var count = pages.Length / PageSize;
+            _pageCount = Math.Max(_pageCount, firstPage + count);
+            for (var i = 0; i < count; i++)
+                _cache.TryRemove(firstPage + i, out _);
+        }
+    }
+
     public ReadOnlyMemory<byte> ReadPage(long pageNumber)
     {
         if (_cache.TryGetValue(pageNumber, out var hit))

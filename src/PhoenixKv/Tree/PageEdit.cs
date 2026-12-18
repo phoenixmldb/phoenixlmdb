@@ -93,7 +93,7 @@ internal static class PageEdit
     /// </summary>
     public static bool TrySplitSplice(
         ReadOnlySpan<byte> src, int index, int remove, ReadOnlySpan<byte> newCell, Span<byte> left, Span<byte> right,
-        ReadOnlySpan<byte> secondCell = default)
+        ReadOnlySpan<byte> secondCell = default, bool append = false)
     {
         var count = PageFormat.Count(src);
         var insert = (newCell.IsEmpty ? 0 : 1) + (secondCell.IsEmpty ? 0 : 1);
@@ -114,7 +114,14 @@ internal static class PageEdit
             var best = 1;
             var bestMax = int.MaxValue;
             var running = 0;
-            for (var i = 1; i < newCount; i++)
+            if (append)
+            {
+                // Appending at the end of the tree: keep the left page full and start the right with the last cell only.
+                best = newCount - 1;
+                bestMax = total - sizes[best];
+            }
+
+            for (var i = 1; !append && i < newCount; i++)
             {
                 running += sizes[i - 1];
                 var fuller = Math.Max(running, total - running);
@@ -166,5 +173,15 @@ internal static class PageEdit
             cell.CopyTo(dest[position..]);
             position += cell.Length;
         }
+    }
+
+    /// <summary>Writes a page of <paramref name="type"/> holding just <paramref name="cell"/>.</summary>
+    public static void WriteSingle(byte type, ReadOnlySpan<byte> cell, Span<byte> dest)
+    {
+        dest.Clear();
+        PageFormat.WriteHeader(dest, type, 1);
+        var offset = PageFormat.HeaderSize + 2;
+        BinaryPrimitives.WriteUInt16LittleEndian(dest[PageFormat.HeaderSize..], (ushort)offset);
+        cell.CopyTo(dest[offset..]);
     }
 }

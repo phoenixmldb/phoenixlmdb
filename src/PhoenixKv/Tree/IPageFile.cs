@@ -12,6 +12,14 @@ public interface IPageFile : IPageReader, IDisposable
 
     void WritePage(long pageNumber, ReadOnlySpan<byte> page);
 
+    /// <summary>Writes consecutive pages starting at <paramref name="firstPage"/>; same guarantees as separate <see cref="WritePage"/> calls.</summary>
+    void WritePages(long firstPage, ReadOnlySpan<byte> pages)
+    {
+        var size = ((IPageReader)this).PageSize;
+        for (var i = 0; i * size < pages.Length; i++)
+            WritePage(firstPage + i, pages.Slice(i * size, size));
+    }
+
     void Flush();
 }
 

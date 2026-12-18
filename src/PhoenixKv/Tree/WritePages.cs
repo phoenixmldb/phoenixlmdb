@@ -48,7 +48,7 @@ internal sealed class WritePages(IPageReader committed, long nextPage, IEnumerab
         _dirty.TryGetValue(pageNumber, out var page) ? page : committed.ReadPage(pageNumber);
 
     /// <summary>A page-sized buffer with unspecified contents; the caller must overwrite all of it.</summary>
-    public byte[] Rent() => pool?.Rent() ?? new byte[PageSize];
+    public byte[] Rent() => pool?.Rent() ?? GC.AllocateUninitializedArray<byte>(PageSize);
 
     /// <summary>Gives back a buffer from <see cref="Rent"/> that was never written to this object.</summary>
     public void Return(byte[] page) => pool?.Return(page);
@@ -56,13 +56,17 @@ internal sealed class WritePages(IPageReader committed, long nextPage, IEnumerab
     /// <summary>Recycles every dirty buffer. Call once the transaction has committed or aborted.</summary>
     public void Release()
     {
-        if (pool is null)
-            return;
+        if (pool is not null && !Adopted)
+        {
+            foreach (var page in _dirty.Values)
+                pool.Return(page);
+        }
 
-        foreach (var page in _dirty.Values)
-            pool.Return(page);
         _dirty.Clear();
     }
+
+    /// <summary>Set once the page file has taken ownership of the dirty buffers, so they must not be recycled.</summary>
+    public bool Adopted { get; set; }
 
     public byte[]? TryGetDirty(long pageNumber) => _dirty.GetValueOrDefault(pageNumber);
 

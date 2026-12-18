@@ -14,7 +14,7 @@ internal sealed class PagePool(int pageSize, int capacity = 8192)
                 return page;
         }
 
-        return new byte[pageSize];
+        return GC.AllocateUninitializedArray<byte>(pageSize);
     }
 
     public void Return(byte[] page)

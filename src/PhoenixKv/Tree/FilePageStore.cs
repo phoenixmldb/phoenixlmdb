@@ -16,6 +16,7 @@ public sealed partial class FilePageStore : IPageWriter, IPageFile, IRefreshable
     private readonly Lock _gate = new();
     private readonly ConcurrentDictionary<long, CachedPage> _cache = new();
     private readonly Queue<long> _clock = new();
+    private readonly List<ReadOnlyMemory<byte>> _gather = [];
     private long _pageCount;
 
     public FilePageStore(string path, int pageSize = 4096, int cachePages = 16384, bool readOnly = false)
@@ -85,6 +86,34 @@ public sealed partial class FilePageStore : IPageWriter, IPageFile, IRefreshable
                 var number = firstPage + i;
                 _cache[number] = new CachedPage(pages.Slice(i * PageSize, PageSize).ToArray());
                 _clock.Enqueue(number);
+            }
+
+            Evict();
+        }
+    }
+
+    public bool AdoptsWrittenBuffers => true;
+
+    public void WritePageBuffers(long firstPage, IReadOnlyList<byte[]> pages)
+    {
+        if (pages.Count == 0)
+            return;
+
+        lock (_gate)
+        {
+            ArgumentOutOfRangeException.ThrowIfNegative(firstPage);
+            _gather.Clear();
+            foreach (var page in pages)
+                _gather.Add(page);
+
+            RandomAccess.Write(_handle, _gather, firstPage * PageSize);
+            _gather.Clear();
+            _pageCount = Math.Max(_pageCount, firstPage + pages.Count);
+
+            for (var i = 0; i < pages.Count; i++)
+            {
+                _cache[firstPage + i] = new CachedPage(pages[i]);
+                _clock.Enqueue(firstPage + i);
             }
 
             Evict();

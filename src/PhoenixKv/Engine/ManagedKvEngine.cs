@@ -378,23 +378,38 @@ public sealed partial class ManagedKvEngine : IKvEngine
             numbers[n++] = number;
         Array.Sort(numbers);
 
-        var staging = new byte[Math.Min(numbers.Length, MaxRunPages) * size];
+        var adopt = _file.AdoptsWrittenBuffers;
+        var staging = adopt ? null : new byte[Math.Min(numbers.Length, MaxRunPages) * size];
+        var run = new List<byte[]>(Math.Min(numbers.Length, MaxRunPages));
         for (var start = 0; start < numbers.Length;)
         {
-            var run = 1;
-            while (start + run < numbers.Length && run < MaxRunPages && numbers[start + run] == numbers[start] + run)
-                run++;
+            var count = 1;
+            while (start + count < numbers.Length && count < MaxRunPages && numbers[start + count] == numbers[start] + count)
+                count++;
 
-            for (var i = 0; i < run; i++)
+            run.Clear();
+            for (var i = 0; i < count; i++)
             {
                 var data = pages.Dirty[numbers[start + i]];
                 PageFormat.Seal(data);
-                data.CopyTo(staging, i * size);
+                run.Add(data);
             }
 
-            _file.WritePages(numbers[start], staging.AsSpan(0, run * size));
-            start += run;
+            if (adopt)
+            {
+                _file.WritePageBuffers(numbers[start], run);
+            }
+            else
+            {
+                for (var i = 0; i < count; i++)
+                    run[i].CopyTo(staging!, i * size);
+                _file.WritePages(numbers[start], staging.AsSpan(0, count * size));
+            }
+
+            start += count;
         }
+
+        pages.Adopted = adopt;
     }
 
     private Snapshot Recover()

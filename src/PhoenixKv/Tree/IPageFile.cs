@@ -20,6 +20,19 @@ public interface IPageFile : IPageReader, IDisposable
             WritePage(firstPage + i, pages.Slice(i * size, size));
     }
 
+    /// <summary>
+    /// True when <see cref="WritePageBuffers"/> keeps the buffers it is given, so the caller must not
+    /// change or reuse them afterwards.
+    /// </summary>
+    bool AdoptsWrittenBuffers => false;
+
+    /// <summary>Writes consecutive sealed pages starting at <paramref name="firstPage"/>; may keep the buffers if <see cref="AdoptsWrittenBuffers"/>.</summary>
+    void WritePageBuffers(long firstPage, IReadOnlyList<byte[]> pages)
+    {
+        for (var i = 0; i < pages.Count; i++)
+            WritePage(firstPage + i, pages[i]);
+    }
+
     void Flush();
 }
 

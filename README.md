@@ -86,3 +86,30 @@ Point `PHOENIXLMDB_BENCH_DIR` at a real disk (tmpfs makes fsync free):
 ```
 PHOENIXLMDB_BENCH_DIR=~/.cache/plmdb-bench dotnet run -c Release -f net10.0 --project benchmarks/PhoenixLmdb.Benchmarks -- --filter '*ReadBenchmarks*'
 ```
+
+### Results
+
+Typical figures on a Linux NVMe disk, 100k entries, both engines fully durable (`--job short`; the disk is noisy,
+so expect a few milliseconds either way):
+
+| Workload | Managed | Lightning |
+|---|---|---|
+| 100k random puts, one transaction | ~52 ms | ~48 ms |
+| 100k sequential puts | ~35 ms | ~34 ms |
+| 100k puts into a duplicate database (10k keys x 10) | ~56 ms | ~54 ms |
+| Overwrite 100k keys x 3 commits | ~175-185 ms | ~140-160 ms |
+| 200 durable single-put commits | about equal (bound by the device's sync time) | |
+| 100k read transactions, one get each | ~48 ms, 99 B each | ~33 ms, 122 B each |
+
+### Tuning
+
+- `ManagedStorageOptions.CachePages` (default 16384 pages) sizes the page cache; the cache holds written pages too, so
+  a working set that fits in it never rereads the file.
+- Allocation-heavy bulk loads benefit from non-concurrent GC (`<ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>`
+  or `System.GC.Concurrent=false`); it was worth about 15% on the write benchmarks. Server GC made no difference here.
+
+### Space reclamation
+
+Deletes merge sparse pages, freed pages are reused by later transactions, and the file is truncated when its tail
+becomes free. Pages are only reused once no reader, in this process or another, can still see them, so a long-lived
+reader keeps the file from shrinking.

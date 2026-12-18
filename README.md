@@ -64,6 +64,7 @@ One writer process plus any number of read-only reader processes (`ManagedKvEngi
 - A sidecar directory `<file>.locks/` holds the writer lock, 128 reader slot files and a slot table. Locks are file handles opened with `FileShare.None`, so the kernel releases them when a process dies.
 - A reader publishes the txn it pins; the writer never reuses pages freed at or after the oldest published txn. Dead readers are detected by probing their slot file.
 - A second writer, or a second open of the same path in one process, throws `KvDatabaseInUseException`.
+- Through the PhoenixmlDb adapter, use `ManagedStorageOptions { ReadOnly = true }`; `IsReadOnly` then reports `true`.
 - Read-only engines cannot write, create databases or `CopyTo`. If the lock directory is unusable the reader runs lockless (safe only with no writer).
 - Limits: 128 reader processes. Tested on Linux only; Windows and macOS are untested.
 

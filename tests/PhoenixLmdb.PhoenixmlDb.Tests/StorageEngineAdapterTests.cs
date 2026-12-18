@@ -22,6 +22,33 @@ public sealed class StorageEngineAdapterTests : IDisposable
     }
 
     [Fact]
+    public void Read_only_open_reads_but_refuses_writes_and_copies()
+    {
+        var path = Path.Combine(_dir, "ro.pkv");
+        using (var engine = ManagedStorageEngine.Open(path))
+        {
+            Assert.False(engine.IsReadOnly);
+            var db = engine.OpenDatabase("docs");
+            using var tx = engine.BeginTransaction(TransactionMode.Write);
+            tx.Put(db, B("k"), B("v"));
+            tx.Commit();
+        }
+
+        using var readOnly = ManagedStorageEngine.Open(path, new ManagedStorageOptions { ReadOnly = true });
+        Assert.True(readOnly.IsReadOnly);
+        var docs = readOnly.OpenDatabase("docs");
+        using (var read = readOnly.BeginTransaction())
+        {
+            Assert.True(read.TryGet(docs, B("k"), out var value));
+            Assert.Equal(B("v"), value.ToArray());
+        }
+
+        Assert.ThrowsAny<Exception>(() => readOnly.BeginTransaction(TransactionMode.Write));
+        Assert.ThrowsAny<Exception>(() => readOnly.OpenDatabase("missing"));
+        Assert.Throws<NotSupportedException>(() => readOnly.BackupTo(Path.Combine(_dir, "copy.pkv"), compact: false));
+    }
+
+    [Fact]
     public void Put_get_delete_and_persist()
     {
         var path = Path.Combine(_dir, "a.pkv");

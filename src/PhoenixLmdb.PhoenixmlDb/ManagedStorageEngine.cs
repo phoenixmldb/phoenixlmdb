@@ -19,6 +19,13 @@ public sealed record ManagedStorageOptions
     public int PageSize { get; init; } = 4096;
 
     public int CachePages { get; init; } = 16384;
+
+    /// <summary>
+    /// Opens the file read-only. This takes no writer lock, so it works alongside a writing process.
+    /// Write transactions, <c>BackupTo</c> and <c>SnapshotAsync</c> are not available, and databases
+    /// must already exist.
+    /// </summary>
+    public bool ReadOnly { get; init; }
 }
 
 /// <summary>
@@ -39,12 +46,14 @@ public sealed class ManagedStorageEngine : IStorageEngine
     public static ManagedStorageEngine Open(string path, ManagedStorageOptions? options = null)
     {
         options ??= new ManagedStorageOptions();
-        return new ManagedStorageEngine(ManagedKvEngine.Open(path, options.PageSize, options.CachePages));
+        return new ManagedStorageEngine(options.ReadOnly
+            ? ManagedKvEngine.OpenReadOnly(path, options.CachePages)
+            : ManagedKvEngine.Open(path, options.PageSize, options.CachePages));
     }
 
     public static ManagedStorageEngine OpenInMemory() => new(ManagedKvEngine.OpenInMemory());
 
-    public bool IsReadOnly => false;
+    public bool IsReadOnly => _engine.IsReadOnly;
 
     public IDatabase OpenDatabase(string name, DatabaseOptions? options = null)
     {

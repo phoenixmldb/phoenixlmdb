@@ -85,4 +85,63 @@ public sealed class PageMergeTests
 
         Assert.False(expected.MoveNext(), "tree has fewer entries than the model");
     }
+
+    [Fact]
+    public void Deleting_everything_shrinks_the_file_and_keeps_a_live_reader_valid()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "plmdb-shrink-" + Guid.NewGuid().ToString("N") + ".plmdb");
+        try
+        {
+            using var engine = ManagedKvEngine.Open(path);
+            var db = engine.OpenDatabase("d", new KvDatabaseOptions());
+            using (var tx = engine.BeginTransaction(KvTransactionMode.Write))
+            {
+                for (var i = 0; i < 20_000; i++)
+                    tx.Put(db, B($"k{i:D6}"), B(new string('v', 100)));
+                tx.Commit();
+            }
+
+            var grown = new FileInfo(path).Length;
+
+            // A reader on the full tree must keep seeing it while the writer deletes and shrinks.
+            using (var reader = engine.BeginTransaction())
+            {
+                using (var tx = engine.BeginTransaction(KvTransactionMode.Write))
+                {
+                    for (var i = 0; i < 20_000; i++)
+                        tx.Delete(db, B($"k{i:D6}"));
+                    tx.Commit();
+                }
+
+                for (var i = 0; i < 3; i++)
+                {
+                    using var tx = engine.BeginTransaction(KvTransactionMode.Write);
+                    tx.Put(db, B("x" + i), B("y"));
+                    tx.Commit();
+                }
+
+                using var cursor = reader.CreateCursor(db);
+                var count = 0;
+                for (var ok = cursor.MoveFirst(); ok; ok = cursor.MoveNext())
+                    count++;
+                Assert.Equal(20_000, count);
+            }
+
+            for (var i = 0; i < 4; i++)
+            {
+                using var tx = engine.BeginTransaction(KvTransactionMode.Write);
+                tx.Put(db, B("z" + i), B("y"));
+                tx.Commit();
+            }
+
+            Assert.True(new FileInfo(path).Length * 10 < grown, $"{new FileInfo(path).Length} of {grown} bytes");
+        }
+        finally
+        {
+            foreach (var f in Directory.GetFiles(Path.GetDirectoryName(path)!, Path.GetFileName(path) + "*"))
+                File.Delete(f);
+            if (Directory.Exists(path + ".locks"))
+                Directory.Delete(path + ".locks", true);
+        }
+    }
 }

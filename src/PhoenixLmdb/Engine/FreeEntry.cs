@@ -11,9 +11,12 @@ internal sealed class FreeEntry(long txnId, List<long> pages)
 
     public List<long> Pages { get; } = pages;
 
+    public static int SerializedSize(IReadOnlyList<FreeEntry> entries) =>
+        sizeof(int) + entries.Sum(e => sizeof(long) + sizeof(int) + (sizeof(long) * e.Pages.Count));
+
     public static byte[] Serialize(IReadOnlyList<FreeEntry> entries)
     {
-        var size = sizeof(int) + entries.Sum(e => sizeof(long) + sizeof(int) + (sizeof(long) * e.Pages.Count));
+        var size = SerializedSize(entries);
         var bytes = new byte[size];
         var span = bytes.AsSpan();
         BinaryPrimitives.WriteInt32LittleEndian(span, entries.Count);

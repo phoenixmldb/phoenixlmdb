@@ -34,6 +34,11 @@ public interface IPageFile : IPageReader, IDisposable
     }
 
     void Flush();
+
+    /// <summary>Releases storage beyond <paramref name="pageCount"/> pages. Callers guarantee that no live snapshot reads those pages.</summary>
+    void Truncate(long pageCount)
+    {
+    }
 }
 
 /// <summary>A page file that another process may be changing, so it must be re-examined before each snapshot.</summary>

@@ -92,6 +92,23 @@ public sealed partial class FilePageStore : IPageWriter, IPageFile, IRefreshable
         }
     }
 
+    public void Truncate(long pageCount)
+    {
+        lock (_gate)
+        {
+            if (pageCount >= _pageCount)
+                return;
+
+            RandomAccess.SetLength(_handle, pageCount * PageSize);
+            _pageCount = pageCount;
+            foreach (var number in _cache.Keys)
+            {
+                if (number >= pageCount)
+                    _cache.TryRemove(number, out _);
+            }
+        }
+    }
+
     public bool AdoptsWrittenBuffers => true;
 
     public void WritePageBuffers(long firstPage, IReadOnlyList<byte[]> pages)

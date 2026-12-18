@@ -44,6 +44,25 @@ internal sealed class WritePages(IPageReader committed, long nextPage, IEnumerab
         return list;
     }
 
+    /// <summary>
+    /// Takes reusable pages that sit at the very end of the file back out of use by lowering <see cref="NextPage"/>.
+    /// Returns the pages that remain unused. Only pages no snapshot can see are ever in the pool, so this is safe.
+    /// </summary>
+    public List<long> TrimTail(long minNextPage)
+    {
+        var pool = UnusedPool();
+        pool.Sort();
+        var end = pool.Count;
+        while (end > 0 && NextPage > minNextPage && pool[end - 1] == NextPage - 1)
+        {
+            NextPage--;
+            end--;
+        }
+
+        pool.RemoveRange(end, pool.Count - end);
+        return pool;
+    }
+
     public ReadOnlyMemory<byte> ReadPage(long pageNumber) =>
         _dirty.TryGetValue(pageNumber, out var page) ? page : committed.ReadPage(pageNumber);
 

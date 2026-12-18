@@ -318,26 +318,48 @@ public sealed partial class ManagedKvEngine : IKvEngine
             var freed = new List<long>(pages.Freed);
             freed.AddRange(_freeListPages);
 
-            var next = new List<FreeEntry>();
-            if (pages.UnusedCount > 0)
-                next.Add(new FreeEntry(0, pages.UnusedPool()));
-            next.AddRange(_pending.Where(e => e.TxnId > reusableThrough));
-            if (freed.Count > 0)
-                next.Add(new FreeEntry(txnId, freed));
+            // Reusable pages at the end of the file are given back rather than carried on the free list.
+            var unused = pages.TrimTail(2);
+            var pending = _pending.Where(e => e.TxnId > reusableThrough).ToList();
+
+            // The new free list is written into reusable pages when it can be, so the end of the file stays
+            // free to shrink; only what does not fit there is appended. Each page used takes an entry out of
+            // the list it describes, so find how many pages the chain needs by iterating upwards.
+            var chunk = OverflowChain.ChunkSize(pages.PageSize);
+            var chainLength = 0;
+            List<FreeEntry> next;
+            while (true)
+            {
+                next = [];
+                var remaining = unused.Count - Math.Min(chainLength, unused.Count);
+                if (remaining > 0)
+                    next.Add(new FreeEntry(0, unused.GetRange(Math.Min(chainLength, unused.Count), remaining)));
+                next.AddRange(pending);
+                if (freed.Count > 0)
+                    next.Add(new FreeEntry(txnId, freed));
+
+                var needed = next.Count == 0 ? 0 : (FreeEntry.SerializedSize(next) + chunk - 1) / chunk;
+                if (needed <= chainLength)
+                    break;
+                chainLength = needed;
+            }
 
             var newFreeListPages = new List<long>();
             long head = PageFormat.NoPage;
             var length = 0;
-            if (next.Count > 0)
+            if (chainLength > 0)
             {
                 var payload = FreeEntry.Serialize(next);
+                if (payload.Length <= (chainLength - 1) * chunk)
+                    Array.Resize(ref payload, ((chainLength - 1) * chunk) + 1);
                 length = payload.Length;
+                var reused = 0;
                 head = OverflowChain.Write(
                     pages.PageSize,
                     payload,
                     () =>
                     {
-                        var page = pages.AllocateAppend();
+                        var page = reused < unused.Count ? unused[reused++] : pages.AllocateAppend();
                         newFreeListPages.Add(page);
                         return page;
                     },
@@ -350,6 +372,7 @@ public sealed partial class ManagedKvEngine : IKvEngine
             var meta = new MetaPage(txnId, catalog, pages.NextPage, head, length);
             _file.WritePage(MetaPage.SlotFor(txnId), meta.Encode(pages.PageSize));
             _file.Flush();
+            _file.Truncate(pages.NextPage);
 
             _pending = next;
             _freeListPages = newFreeListPages;

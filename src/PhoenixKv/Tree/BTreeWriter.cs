@@ -291,7 +291,9 @@ internal sealed class BTreeWriter(WritePages pages)
 
     private Node Emit(long number, byte type, List<Cell> cells, bool dups)
     {
-        var page = new byte[PageSize];
+        // A page this transaction already owns is rebuilt in place; it is sealed once, at commit.
+        var page = pages.TryGetDirty(number) ?? new byte[PageSize];
+        Array.Clear(page);
         PageFormat.WriteHeader(page, type, cells.Count);
         var offset = PageFormat.HeaderSize + (2 * cells.Count);
         for (var i = 0; i < cells.Count; i++)
@@ -301,7 +303,6 @@ internal sealed class BTreeWriter(WritePages pages)
             offset += cells[i].Bytes.Length;
         }
 
-        PageFormat.Seal(page);
         pages.Write(number, page);
         return new Node(cells[0].Key, dups ? cells[0].SortValue : [], number);
     }

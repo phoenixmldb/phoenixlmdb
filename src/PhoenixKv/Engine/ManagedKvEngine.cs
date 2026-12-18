@@ -44,7 +44,7 @@ public sealed class ManagedKvEngine : IKvEngine
         }
     }
 
-    public static ManagedKvEngine Open(string path, int pageSize = 4096, int cachePages = 1024)
+    public static ManagedKvEngine Open(string path, int pageSize = 4096, int cachePages = 16384)
     {
         ArgumentException.ThrowIfNullOrEmpty(path);
         return new ManagedKvEngine(new FilePageStore(path, pageSize, cachePages));
@@ -182,7 +182,10 @@ public sealed class ManagedKvEngine : IKvEngine
             }
 
             foreach (var (number, data) in pages.Dirty.OrderBy(p => p.Key))
+            {
+                PageFormat.Seal(data);
                 _file.WritePage(number, data);
+            }
             _file.Flush();
 
             var meta = new MetaPage(txnId, catalog, pages.NextPage, head, length);

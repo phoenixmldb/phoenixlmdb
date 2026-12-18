@@ -26,6 +26,8 @@ internal sealed class WritePages(IPageReader committed, long nextPage, IEnumerab
     public ReadOnlyMemory<byte> ReadPage(long pageNumber) =>
         _dirty.TryGetValue(pageNumber, out var page) ? page : committed.ReadPage(pageNumber);
 
+    public byte[]? TryGetDirty(long pageNumber) => _dirty.GetValueOrDefault(pageNumber);
+
     public bool IsDirty(long pageNumber) => _dirty.ContainsKey(pageNumber);
 
     public long Allocate()

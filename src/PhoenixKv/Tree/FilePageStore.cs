@@ -1,22 +1,23 @@
+using System.Collections.Concurrent;
 using Microsoft.Win32.SafeHandles;
 
 namespace PhoenixKv.Tree;
 
 /// <summary>
-/// File-backed page store using positional I/O and a small LRU cache. Every page is checksum-verified
-/// when it is read from disk. Pages are not memory-mapped, so an I/O error surfaces as an exception
-/// instead of crashing the process.
+/// File-backed page store using positional I/O and a CLOCK page cache whose hits are lock-free.
+/// Every page is checksum-verified when it is read from disk. Pages are not memory-mapped, so an
+/// I/O error surfaces as an exception instead of crashing the process.
 /// </summary>
 public sealed class FilePageStore : IPageWriter, IPageFile
 {
     private readonly SafeFileHandle _handle;
     private readonly int _capacity;
     private readonly Lock _gate = new();
-    private readonly Dictionary<long, LinkedListNode<(long Page, byte[] Data)>> _cache = [];
-    private readonly LinkedList<(long Page, byte[] Data)> _lru = new();
+    private readonly ConcurrentDictionary<long, CachedPage> _cache = new();
+    private readonly Queue<long> _clock = new();
     private long _pageCount;
 
-    public FilePageStore(string path, int pageSize = 4096, int cachePages = 256)
+    public FilePageStore(string path, int pageSize = 4096, int cachePages = 16384)
     {
         PageFormat.ValidatePageSize(pageSize);
         ArgumentOutOfRangeException.ThrowIfLessThan(cachePages, 1);
@@ -59,24 +60,25 @@ public sealed class FilePageStore : IPageWriter, IPageFile
             ArgumentOutOfRangeException.ThrowIfNegative(pageNumber);
             RandomAccess.Write(_handle, page, pageNumber * PageSize);
             _pageCount = Math.Max(_pageCount, pageNumber + 1);
-            if (_cache.Remove(pageNumber, out var node))
-                _lru.Remove(node);
+            _cache.TryRemove(pageNumber, out _);
         }
     }
 
     public ReadOnlyMemory<byte> ReadPage(long pageNumber)
     {
+        if (_cache.TryGetValue(pageNumber, out var hit))
+        {
+            hit.Referenced = true;
+            return hit.Data;
+        }
+
         lock (_gate)
         {
             if (pageNumber < 0 || pageNumber >= _pageCount)
                 throw new ArgumentOutOfRangeException(nameof(pageNumber));
 
-            if (_cache.TryGetValue(pageNumber, out var hit))
-            {
-                _lru.Remove(hit);
-                _lru.AddFirst(hit);
-                return hit.Value.Data;
-            }
+            if (_cache.TryGetValue(pageNumber, out hit))
+                return hit.Data;
 
             var data = new byte[PageSize];
             var filled = 0;
@@ -91,13 +93,9 @@ public sealed class FilePageStore : IPageWriter, IPageFile
             if (!PageFormat.Verify(data))
                 throw new InvalidDataException($"Page {pageNumber} fails its checksum.");
 
-            _cache[pageNumber] = _lru.AddFirst((pageNumber, data));
-            if (_cache.Count > _capacity)
-            {
-                _cache.Remove(_lru.Last!.Value.Page);
-                _lru.RemoveLast();
-            }
-
+            _cache[pageNumber] = new CachedPage(data);
+            _clock.Enqueue(pageNumber);
+            Evict();
             return data;
         }
     }
@@ -105,4 +103,38 @@ public sealed class FilePageStore : IPageWriter, IPageFile
     public void Flush() => RandomAccess.FlushToDisk(_handle);
 
     public void Dispose() => _handle.Dispose();
+
+    // Second-chance eviction. The queue can hold stale numbers for pages invalidated by a write; they are skipped.
+    private void Evict()
+    {
+        if (_clock.Count > 2 * _capacity)
+        {
+            _clock.Clear();
+            foreach (var key in _cache.Keys)
+                _clock.Enqueue(key);
+        }
+
+        while (_cache.Count > _capacity && _clock.TryDequeue(out var page))
+        {
+            if (!_cache.TryGetValue(page, out var entry))
+                continue;
+
+            if (entry.Referenced)
+            {
+                entry.Referenced = false;
+                _clock.Enqueue(page);
+            }
+            else
+            {
+                _cache.TryRemove(page, out _);
+            }
+        }
+    }
+
+    private sealed class CachedPage(byte[] data)
+    {
+        public byte[] Data { get; } = data;
+
+        public volatile bool Referenced;
+    }
 }

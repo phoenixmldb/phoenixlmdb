@@ -5,6 +5,7 @@
   <ItemGroup>
     <!-- Test-only: reference implementation the managed engine is compared against. -->
     <PackageVersion Include="BenchmarkDotNet" Version="0.15.8" />
+    <PackageVersion Include="System.IO.Hashing" Version="10.0.0" />
     <PackageVersion Include="LightningDB" Version="0.21.0" />
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />
     <PackageVersion Include="xunit.v3" Version="3.2.2" />

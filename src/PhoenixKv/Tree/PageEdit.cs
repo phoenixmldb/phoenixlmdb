@@ -29,10 +29,11 @@ internal static class PageEdit
     /// starting at <paramref name="index"/> are replaced by <paramref name="newCell"/> (nothing when empty).
     /// Returns false, leaving <paramref name="dest"/> unspecified, when the result would not fit or would be empty.
     /// </summary>
-    public static bool TrySplice(ReadOnlySpan<byte> src, int index, int remove, ReadOnlySpan<byte> newCell, Span<byte> dest)
+    public static bool TrySplice(
+        ReadOnlySpan<byte> src, int index, int remove, ReadOnlySpan<byte> newCell, Span<byte> dest, ReadOnlySpan<byte> secondCell = default)
     {
         var count = PageFormat.Count(src);
-        var insert = newCell.IsEmpty ? 0 : 1;
+        var insert = (newCell.IsEmpty ? 0 : 1) + (secondCell.IsEmpty ? 0 : 1);
         var newCount = count - remove + insert;
         if (newCount == 0)
             return false;
@@ -43,7 +44,7 @@ internal static class PageEdit
         var headEnd = index < count ? PageFormat.CellOffset(src, index) : srcEnd;
 
         var newStart = PageFormat.HeaderSize + (2 * newCount);
-        var newEnd = newStart + (headEnd - srcStart) + newCell.Length + (srcEnd - tailStart);
+        var newEnd = newStart + (headEnd - srcStart) + newCell.Length + secondCell.Length + (srcEnd - tailStart);
         if (newEnd > dest.Length)
             return false;
 
@@ -59,12 +60,20 @@ internal static class PageEdit
         src[srcStart..headEnd].CopyTo(dest[position..]);
         position += headEnd - srcStart;
 
-        if (insert == 1)
+        if (!newCell.IsEmpty)
         {
             BinaryPrimitives.WriteUInt16LittleEndian(dest[slot..], (ushort)position);
             slot += 2;
             newCell.CopyTo(dest[position..]);
             position += newCell.Length;
+        }
+
+        if (!secondCell.IsEmpty)
+        {
+            BinaryPrimitives.WriteUInt16LittleEndian(dest[slot..], (ushort)position);
+            slot += 2;
+            secondCell.CopyTo(dest[position..]);
+            position += secondCell.Length;
         }
 
         var shift = position - tailStart;
@@ -75,5 +84,87 @@ internal static class PageEdit
 
         dest[position..].Clear();
         return true;
+    }
+
+    /// <summary>
+    /// Like <see cref="TrySplice"/>, but for a result too big for one page: spreads it over
+    /// <paramref name="left"/> and <paramref name="right"/>, choosing the split that minimizes the fuller half.
+    /// Returns false when either half would not fit, or the result has fewer than two cells.
+    /// </summary>
+    public static bool TrySplitSplice(
+        ReadOnlySpan<byte> src, int index, int remove, ReadOnlySpan<byte> newCell, Span<byte> left, Span<byte> right,
+        ReadOnlySpan<byte> secondCell = default)
+    {
+        var count = PageFormat.Count(src);
+        var insert = (newCell.IsEmpty ? 0 : 1) + (secondCell.IsEmpty ? 0 : 1);
+        var newCount = count - remove + insert;
+        if (newCount < 2)
+            return false;
+
+        var sizes = System.Buffers.ArrayPool<int>.Shared.Rent(newCount);
+        try
+        {
+            var total = 0;
+            for (var i = 0; i < newCount; i++)
+            {
+                sizes[i] = 2 + CellAt(src, index, remove, newCell, secondCell, insert, i).Length;
+                total += sizes[i];
+            }
+
+            var best = 1;
+            var bestMax = int.MaxValue;
+            var running = 0;
+            for (var i = 1; i < newCount; i++)
+            {
+                running += sizes[i - 1];
+                var fuller = Math.Max(running, total - running);
+                if (fuller < bestMax)
+                {
+                    bestMax = fuller;
+                    best = i;
+                }
+            }
+
+            if (bestMax + PageFormat.HeaderSize > left.Length)
+                return false;
+
+            WriteRange(src, index, remove, newCell, secondCell, insert, 0, best, left);
+            WriteRange(src, index, remove, newCell, secondCell, insert, best, newCount, right);
+            return true;
+        }
+        finally
+        {
+            System.Buffers.ArrayPool<int>.Shared.Return(sizes);
+        }
+    }
+
+    private static ReadOnlySpan<byte> CellAt(
+        ReadOnlySpan<byte> src, int index, int remove, ReadOnlySpan<byte> newCell, ReadOnlySpan<byte> secondCell, int insert, int i)
+    {
+        if (i < index)
+            return Cell(src, i);
+        if (i < index + insert)
+            return i == index ? newCell : secondCell;
+        return Cell(src, i - insert + remove);
+    }
+
+    private static ReadOnlySpan<byte> Cell(ReadOnlySpan<byte> src, int i) =>
+        src.Slice(PageFormat.CellOffset(src, i), CellSize(src, i));
+
+    private static void WriteRange(
+        ReadOnlySpan<byte> src, int index, int remove, ReadOnlySpan<byte> newCell, ReadOnlySpan<byte> secondCell, int insert, int from, int to,
+        Span<byte> dest)
+    {
+        dest.Clear();
+        dest[0] = src[0];
+        BinaryPrimitives.WriteUInt16LittleEndian(dest[2..], (ushort)(to - from));
+        var position = PageFormat.HeaderSize + (2 * (to - from));
+        for (var i = from; i < to; i++)
+        {
+            var cell = CellAt(src, index, remove, newCell, secondCell, insert, i);
+            BinaryPrimitives.WriteUInt16LittleEndian(dest[(PageFormat.HeaderSize + (2 * (i - from)))..], (ushort)position);
+            cell.CopyTo(dest[position..]);
+            position += cell.Length;
+        }
     }
 }

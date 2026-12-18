@@ -129,7 +129,8 @@ internal sealed class BTreeWriter(WritePages pages)
             else
                 _added++;
 
-            if (TryEdit(page, data.Span, index, exact ? 1 : 0, cellBytes, dups, out var edited))
+            if (TryEdit(page, data.Span, index, exact ? 1 : 0, cellBytes, dups, out var edited)
+                || TryEditSplit(page, data.Span, index, exact ? 1 : 0, cellBytes, dups, out edited))
                 return edited;
 
             var cells = DecodeLeaf(data.Span, dups);
@@ -213,8 +214,14 @@ internal sealed class BTreeWriter(WritePages pages)
 
     private List<Node> ReplaceChild(long page, ReadOnlyMemory<byte> data, int index, List<Node> replacement, bool dups)
     {
-        if (replacement.Count == 1 && TryEdit(page, data.Span, index, 1, BranchCellBytes(replacement[0]), dups, out var edited))
-            return edited;
+        if (replacement.Count is 1 or 2)
+        {
+            var first = BranchCellBytes(replacement[0]);
+            var second = replacement.Count == 2 ? BranchCellBytes(replacement[1]) : [];
+            if (TryEdit(page, data.Span, index, 1, first, dups, out var edited, second)
+                || TryEditSplit(page, data.Span, index, 1, first, dups, out edited, second))
+                return edited;
+        }
 
         var branch = DecodeBranch(data.Span, dups);
         branch.RemoveAt(index);
@@ -309,11 +316,13 @@ internal sealed class BTreeWriter(WritePages pages)
     /// Replaces <paramref name="remove"/> cells at <paramref name="index"/> by <paramref name="newCell"/> without decoding
     /// the page. Returns false, changing nothing, when the result would not fit one page or would be empty.
     /// </summary>
-    private bool TryEdit(long old, ReadOnlySpan<byte> src, int index, int remove, ReadOnlySpan<byte> newCell, bool dups, out List<Node> nodes)
+    private bool TryEdit(
+        long old, ReadOnlySpan<byte> src, int index, int remove, ReadOnlySpan<byte> newCell, bool dups, out List<Node> nodes,
+        ReadOnlySpan<byte> secondCell = default)
     {
         nodes = null!;
         var scratch = _scratch ??= new byte[PageSize];
-        if (!PageEdit.TrySplice(src, index, remove, newCell, scratch))
+        if (!PageEdit.TrySplice(src, index, remove, newCell, scratch, secondCell))
             return false;
 
         var reuse = pages.IsDirty(old);
@@ -325,6 +334,31 @@ internal sealed class BTreeWriter(WritePages pages)
         scratch.CopyTo(target, 0);
         pages.Write(number, target);
         nodes = reuse && SameFirstCell(src, scratch, dups) ? Unchanged : [FirstNode(scratch, number, dups)];
+        return true;
+    }
+
+    /// <summary>Byte-level counterpart of <see cref="TryEdit"/> for an edit that overflows the page: splits it in two.</summary>
+    private bool TryEditSplit(
+        long old, ReadOnlySpan<byte> src, int index, int remove, ReadOnlySpan<byte> newCell, bool dups, out List<Node> nodes,
+        ReadOnlySpan<byte> secondCell = default)
+    {
+        nodes = null!;
+        var scratch = _scratch ??= new byte[PageSize];
+        var rightPage = new byte[PageSize];
+        if (!PageEdit.TrySplitSplice(src, index, remove, newCell, scratch, rightPage, secondCell))
+            return false;
+
+        var reuse = pages.IsDirty(old);
+        if (!reuse)
+            pages.Free(old);
+
+        var leftNumber = reuse ? old : pages.Allocate();
+        var leftPage = reuse ? pages.TryGetDirty(old)! : new byte[PageSize];
+        scratch.CopyTo(leftPage, 0);
+        var rightNumber = pages.Allocate();
+        pages.Write(leftNumber, leftPage);
+        pages.Write(rightNumber, rightPage);
+        nodes = [FirstNode(leftPage, leftNumber, dups), FirstNode(rightPage, rightNumber, dups)];
         return true;
     }
 

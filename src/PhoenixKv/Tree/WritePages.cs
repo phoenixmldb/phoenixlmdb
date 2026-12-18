@@ -9,7 +9,17 @@ namespace PhoenixKv.Tree;
 internal sealed class WritePages(IPageReader committed, long nextPage, IEnumerable<long> reusable, PagePool? pool = null) : IPageReader
 {
     private readonly Dictionary<long, byte[]> _dirty = [];
-    private readonly SortedSet<long> _pool = new(reusable);
+    // Reusable pages sorted ascending and consumed by cursor, plus a min-heap for pages this transaction freed.
+    private readonly long[] _reusable = SortedCopy(reusable);
+    private int _cursor;
+    private readonly PriorityQueue<long, long> _returned = new();
+
+    private static long[] SortedCopy(IEnumerable<long> source)
+    {
+        var array = source.ToArray();
+        Array.Sort(array);
+        return array;
+    }
 
     public int PageSize => committed.PageSize;
 
@@ -21,7 +31,18 @@ internal sealed class WritePages(IPageReader committed, long nextPage, IEnumerab
     /// <summary>Committed pages that this transaction made unreachable.</summary>
     public List<long> Freed { get; } = [];
 
-    public IReadOnlyCollection<long> UnusedPool => _pool;
+    public int UnusedCount => _reusable.Length - _cursor + _returned.Count;
+
+    /// <summary>Reusable pages this transaction did not consume, in no particular order.</summary>
+    public List<long> UnusedPool()
+    {
+        var list = new List<long>(UnusedCount);
+        for (var i = _cursor; i < _reusable.Length; i++)
+            list.Add(_reusable[i]);
+        foreach (var (page, _) in _returned.UnorderedItems)
+            list.Add(page);
+        return list;
+    }
 
     public ReadOnlyMemory<byte> ReadPage(long pageNumber) =>
         _dirty.TryGetValue(pageNumber, out var page) ? page : committed.ReadPage(pageNumber);
@@ -49,12 +70,14 @@ internal sealed class WritePages(IPageReader committed, long nextPage, IEnumerab
 
     public long Allocate()
     {
-        if (_pool.Count == 0)
-            return NextPage++;
+        var hasReusable = _cursor < _reusable.Length;
+        if (_returned.TryPeek(out var returned, out _) && (!hasReusable || returned < _reusable[_cursor]))
+        {
+            _returned.Dequeue();
+            return returned;
+        }
 
-        var page = _pool.Min;
-        _pool.Remove(page);
-        return page;
+        return hasReusable ? _reusable[_cursor++] : NextPage++;
     }
 
     /// <summary>Allocates at the end of the file, never from the free list.</summary>
@@ -66,7 +89,7 @@ internal sealed class WritePages(IPageReader committed, long nextPage, IEnumerab
     public void Free(long pageNumber)
     {
         if (_dirty.Remove(pageNumber))
-            _pool.Add(pageNumber);
+            _returned.Enqueue(pageNumber, pageNumber);
         else
             Freed.Add(pageNumber);
     }

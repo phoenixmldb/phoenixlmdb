@@ -319,8 +319,8 @@ public sealed partial class ManagedKvEngine : IKvEngine
             freed.AddRange(_freeListPages);
 
             var next = new List<FreeEntry>();
-            if (pages.UnusedPool.Count > 0)
-                next.Add(new FreeEntry(0, [.. pages.UnusedPool]));
+            if (pages.UnusedCount > 0)
+                next.Add(new FreeEntry(0, pages.UnusedPool()));
             next.AddRange(_pending.Where(e => e.TxnId > reusableThrough));
             if (freed.Count > 0)
                 next.Add(new FreeEntry(txnId, freed));

@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 
 namespace PhoenixKv.Tree;
@@ -8,7 +9,7 @@ namespace PhoenixKv.Tree;
 /// Every page is checksum-verified when it is read from disk. Pages are not memory-mapped, so an
 /// I/O error surfaces as an exception instead of crashing the process.
 /// </summary>
-public sealed class FilePageStore : IPageWriter, IPageFile, IRefreshablePageFile
+public sealed partial class FilePageStore : IPageWriter, IPageFile, IRefreshablePageFile
 {
     private readonly SafeFileHandle _handle;
     private readonly int _capacity;
@@ -140,7 +141,39 @@ public sealed class FilePageStore : IPageWriter, IPageFile, IRefreshablePageFile
         }
     }
 
-    public void Flush() => RandomAccess.FlushToDisk(_handle);
+    /// <summary>
+    /// Makes written data durable. On Linux this is fdatasync, which skips timestamp-only metadata
+    /// but still persists the file size, so a flush never costs more than it must.
+    /// </summary>
+    public void Flush()
+    {
+        if (OperatingSystem.IsLinux())
+        {
+            var added = false;
+            try
+            {
+                _handle.DangerousAddRef(ref added);
+                while (FDataSync((int)_handle.DangerousGetHandle()) != 0)
+                {
+                    var errno = Marshal.GetLastPInvokeError();
+                    if (errno != 4)
+                        throw new IOException($"fdatasync failed with errno {errno}.");
+                }
+            }
+            finally
+            {
+                if (added)
+                    _handle.DangerousRelease();
+            }
+
+            return;
+        }
+
+        RandomAccess.FlushToDisk(_handle);
+    }
+
+    [LibraryImport("libc", EntryPoint = "fdatasync", SetLastError = true)]
+    private static partial int FDataSync(int fd);
 
     public void Dispose() => _handle.Dispose();
 

@@ -32,25 +32,24 @@ internal sealed class BTreeWriter(WritePages pages)
 
     private int _added;
     private byte[]? _scratch;
+    private byte[]? _cellScratch;
 
     private int PageSize => pages.PageSize;
 
     public TreeInfo Put(TreeInfo info, ReadOnlySpan<byte> key, ReadOnlySpan<byte> value)
     {
-        var keyBytes = key.ToArray();
-        var valueBytes = value.ToArray();
         _added = 0;
 
         List<Node>? nodes;
         if (info.Root < 0)
         {
             _added = 1;
-            nodes = WriteLeaf(PageFormat.NoPage, [MakeLeafCell(keyBytes, valueBytes, info.Duplicates)], info.Duplicates);
+            nodes = WriteLeaf(PageFormat.NoPage, [MakeLeafCell(key.ToArray(), value.ToArray(), info.Duplicates)], info.Duplicates);
             info = info with { Height = 1 };
         }
         else
         {
-            nodes = PutInto(info.Root, info.Height, keyBytes, valueBytes, info.Duplicates);
+            nodes = PutInto(info.Root, info.Height, key, value, info.Duplicates);
             if (nodes is null)
                 return info;
         }
@@ -114,7 +113,7 @@ internal sealed class BTreeWriter(WritePages pages)
         return info with { Root = root, Height = height, Count = count };
     }
 
-    private List<Node>? PutInto(long page, int height, byte[] key, byte[] value, bool dups)
+    private List<Node>? PutInto(long page, int height, ReadOnlySpan<byte> key, ReadOnlySpan<byte> value, bool dups)
     {
         var data = pages.ReadPage(page);
         if (height == 1)
@@ -123,7 +122,7 @@ internal sealed class BTreeWriter(WritePages pages)
             if (exact && dups)
                 return null;
 
-            var cellBytes = LeafCellBytes(key, value);
+            var cellBytes = LeafCellSpan(key, value);
             if (exact)
                 FreeLeafValue(data.Span, index);
             else
@@ -134,7 +133,7 @@ internal sealed class BTreeWriter(WritePages pages)
                 return edited;
 
             var cells = DecodeLeaf(data.Span, dups);
-            var cell = new Cell(key, dups ? value : [], cellBytes);
+            var cell = new Cell(key.ToArray(), dups ? value.ToArray() : [], cellBytes.ToArray());
             if (exact)
                 cells[index] = cell;
             else
@@ -254,7 +253,7 @@ internal sealed class BTreeWriter(WritePages pages)
     }
 
     /// <summary>Index and page of the child whose range holds (key, value): the last separator at or before it, or the first child.</summary>
-    private static int Route(ReadOnlySpan<byte> page, byte[] key, byte[] value, bool dups, out long child)
+    private static int Route(ReadOnlySpan<byte> page, ReadOnlySpan<byte> key, ReadOnlySpan<byte> value, bool dups, out long child)
     {
         var lo = 1;
         var hi = PageFormat.Count(page);
@@ -262,9 +261,9 @@ internal sealed class BTreeWriter(WritePages pages)
         {
             var mid = (lo + hi) >>> 1;
             PageFormat.ReadBranchCell(page, mid, out var separator, out var separatorValue, out _);
-            var order = key.AsSpan().SequenceCompareTo(separator);
+            var order = key.SequenceCompareTo(separator);
             if (order == 0 && dups)
-                order = value.AsSpan().SequenceCompareTo(separatorValue);
+                order = value.SequenceCompareTo(separatorValue);
             if (order >= 0)
                 lo = mid + 1;
             else
@@ -276,7 +275,7 @@ internal sealed class BTreeWriter(WritePages pages)
     }
 
     /// <summary>First leaf cell ordered at or after (key, value), read straight from the page.</summary>
-    private static int LeafSearch(ReadOnlySpan<byte> page, byte[] key, byte[] value, bool dups, out bool exact)
+    private static int LeafSearch(ReadOnlySpan<byte> page, ReadOnlySpan<byte> key, ReadOnlySpan<byte> value, bool dups, out bool exact)
     {
         var count = PageFormat.Count(page);
         var lo = 0;
@@ -295,7 +294,7 @@ internal sealed class BTreeWriter(WritePages pages)
     }
 
     /// <summary>Orders cell <paramref name="index"/> against (key, value).</summary>
-    private static int CompareLeaf(ReadOnlySpan<byte> page, int index, byte[] key, byte[] value, bool dups)
+    private static int CompareLeaf(ReadOnlySpan<byte> page, int index, ReadOnlySpan<byte> key, ReadOnlySpan<byte> value, bool dups)
     {
         PageFormat.ReadLeafCell(page, index, out var cellKey, out _, out _, out var payload);
         var order = cellKey.SequenceCompareTo(key);
@@ -462,24 +461,28 @@ internal sealed class BTreeWriter(WritePages pages)
 
     private Cell MakeLeafCell(byte[] key, byte[] value, bool dups) => new(key, dups ? value : [], LeafCellBytes(key, value));
 
-    private byte[] LeafCellBytes(byte[] key, byte[] value)
+    private byte[] LeafCellBytes(byte[] key, byte[] value) => LeafCellSpan(key, value).ToArray();
+
+    /// <summary>Encodes a leaf cell into a reused buffer; valid until the next call.</summary>
+    private ReadOnlySpan<byte> LeafCellSpan(ReadOnlySpan<byte> key, ReadOnlySpan<byte> value)
     {
         var inline = value.Length <= PageFormat.MaxInlineValue(PageSize);
         var payloadLength = inline ? value.Length : sizeof(long);
-        var bytes = new byte[PageFormat.LeafCellFixed + key.Length + payloadLength];
+        var length = PageFormat.LeafCellFixed + key.Length + payloadLength;
+        var bytes = (_cellScratch ??= new byte[PageSize]).AsSpan(0, length);
         BinaryPrimitives.WriteUInt16LittleEndian(bytes, (ushort)key.Length);
         bytes[2] = inline ? PageFormat.InlineValue : PageFormat.OverflowValue;
-        BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(3), value.Length);
-        key.CopyTo(bytes, PageFormat.LeafCellFixed);
+        BinaryPrimitives.WriteInt32LittleEndian(bytes[3..], value.Length);
+        key.CopyTo(bytes[PageFormat.LeafCellFixed..]);
 
         if (inline)
         {
-            value.CopyTo(bytes, PageFormat.LeafCellFixed + key.Length);
+            value.CopyTo(bytes[(PageFormat.LeafCellFixed + key.Length)..]);
         }
         else
         {
             var head = OverflowChain.Write(PageSize, value, pages.Allocate, pages.Write);
-            BinaryPrimitives.WriteInt64LittleEndian(bytes.AsSpan(PageFormat.LeafCellFixed + key.Length), head);
+            BinaryPrimitives.WriteInt64LittleEndian(bytes[(PageFormat.LeafCellFixed + key.Length)..], head);
         }
 
         return bytes;

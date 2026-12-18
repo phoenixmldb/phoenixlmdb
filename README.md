@@ -19,7 +19,7 @@ behind PhoenixmlDb's storage layer.
 | Path | Purpose |
 |---|---|
 | `src/PhoenixLmdb` | The engine contract (`IKvEngine`, `IKvTransaction`, `IKvCursor`) and, later, the engine |
-| `src/PhoenixLmdb.Raft` | Managed Raft log and hard state (term/vote): CRC-framed append-only files, fsync before return, torn-tail recovery |
+| `src/PhoenixLmdb.Raft` | Managed Raft log and hard state (term/vote): CRC-framed append-only files, fsync before return, torn-tail recovery, atomic prefix compaction (`CompactThrough`) |
 | `src/PhoenixLmdb/Tree` | Page format, page stores (memory, file+LRU), immutable bulk builder, B+tree reader and cursor |
 | `src/PhoenixLmdb/Engine` | `ManagedKvEngine`: copy-on-write B+tree, alternating meta pages with atomic commit, reader-aware free list, named plain/duplicate databases |
 | `tests/PhoenixLmdb.Tests` | Tree tests (reference-cursor differential, overflow values, multi-level trees, file corruption) and crash-injection tests (crash at every write/flush with whole/lost/torn page outcomes) |

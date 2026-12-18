@@ -272,4 +272,63 @@ public sealed class RaftLogTests : IDisposable
         Assert.Throws<ObjectDisposedException>(() => log.Append(E(1, 1)));
         Assert.Throws<ObjectDisposedException>(() => log.LoadState());
     }
+
+    [Fact]
+    public void Compaction_drops_the_prefix_and_survives_reopen()
+    {
+        using (var log = new RaftLog(_dir))
+        {
+            for (var i = 1; i <= 10; i++)
+                log.Append(E(i, i <= 5 ? 1 : 2, "e" + i));
+
+            log.CompactThrough(6);
+            log.CompactThrough(3);
+
+            Assert.Equal(7, log.FirstIndex);
+            Assert.Equal(10, log.LastIndex);
+            Assert.Equal(2, log.GetTerm(6));
+            Assert.Null(log.GetTerm(5));
+            Assert.Null(log.GetEntry(6));
+            Assert.Equal("e7", Text(log.GetEntry(7)));
+            Assert.Equal(["e7", "e8", "e9", "e10"], log.GetEntriesFrom(1, 100).Select(x => Text(x)));
+
+            log.TruncateFrom(9);
+            Assert.Equal(8, log.LastIndex);
+            log.Append(E(9, 3, "n9"));
+        }
+
+        using (var log = new RaftLog(_dir))
+        {
+            Assert.Equal(7, log.FirstIndex);
+            Assert.Equal(9, log.LastIndex);
+            Assert.Equal(3, log.LastTerm);
+            Assert.Equal("n9", Text(log.GetEntry(9)));
+            Assert.Throws<ArgumentException>(() => log.Append(E(12, 3)));
+            Assert.Throws<ArgumentOutOfRangeException>(() => log.CompactThrough(50));
+        }
+    }
+
+    [Fact]
+    public void Compacting_everything_keeps_the_tail_term_and_an_interrupted_compaction_is_ignored()
+    {
+        using (var log = new RaftLog(_dir))
+        {
+            for (var i = 1; i <= 4; i++)
+                log.Append(E(i, 7, "e" + i));
+            log.CompactThrough(4);
+            Assert.Equal(4, log.LastIndex);
+            Assert.Equal(7, log.LastTerm);
+            Assert.Throws<ArgumentException>(() => log.Append(E(5, 6)));
+            log.Append(E(5, 7, "e5"));
+        }
+
+        File.WriteAllText(Path.Combine(_dir, "log.dat.tmp"), "partial");
+        using (var log = new RaftLog(_dir))
+        {
+            Assert.Equal(5, log.FirstIndex);
+            Assert.Equal(5, log.LastIndex);
+            Assert.Equal("e5", Text(log.GetEntry(5)));
+            Assert.False(File.Exists(Path.Combine(_dir, "log.dat.tmp")));
+        }
+    }
 }

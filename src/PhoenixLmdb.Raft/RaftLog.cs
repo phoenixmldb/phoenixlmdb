@@ -19,9 +19,14 @@ public sealed record RaftHardState(long CurrentTerm, string? VotedFor);
 /// in one term.
 /// </para>
 /// <para>
-/// Entries are contiguous from index 1; <see cref="Append"/> only accepts <c>LastIndex + 1</c>.
+/// Entries are contiguous from <see cref="FirstIndex"/> (1 until the log is compacted); <see cref="Append"/> only accepts <c>LastIndex + 1</c>.
 /// A conflicting suffix must be removed with <see cref="TruncateFrom"/> first. The term and vote
 /// are written as one record so they can never be persisted separately.
+/// </para>
+/// <para>
+/// <see cref="CompactThrough"/> discards a prefix once a snapshot covers it. The log is rewritten to a
+/// temporary file whose first record names the last discarded index and term, then renamed over
+/// <c>log.dat</c>, so a crash leaves either the old or the new log.
 /// </para>
 /// <para>
 /// Files: <c>log.dat</c> (entries) and <c>state.dat</c> (hard state, last valid record wins).
@@ -36,10 +41,15 @@ public sealed class RaftLog : IDisposable
     private const int EntryHeader = 25;
 
     private readonly Lock _gate = new();
-    private readonly RecordFile _entries;
+    private const int BaseRecordSize = 16;
+
+    private readonly string _logPath;
+    private RecordFile _entries;
     private readonly RecordFile _state;
     private readonly List<long> _offsets = [];
     private readonly List<long> _terms = [];
+    private long _base;
+    private long _baseTerm;
     private RaftHardState? _hardState;
     private bool _disposed;
 
@@ -48,14 +58,9 @@ public sealed class RaftLog : IDisposable
         ArgumentException.ThrowIfNullOrEmpty(directory);
         Directory.CreateDirectory(directory);
 
-        _entries = RecordFile.Open(Path.Combine(directory, "log.dat"), (offset, payload) =>
-        {
-            var entry = DecodeEntry(payload);
-            if (entry.Index != _offsets.Count + 1)
-                throw new InvalidDataException($"Log is not contiguous: expected index {_offsets.Count + 1}, found {entry.Index}.");
-            _offsets.Add(offset);
-            _terms.Add(entry.Term);
-        });
+        _logPath = Path.Combine(directory, "log.dat");
+        File.Delete(_logPath + ".tmp");
+        _entries = OpenEntries();
 
         try
         {
@@ -68,12 +73,48 @@ public sealed class RaftLog : IDisposable
         }
     }
 
+    private RecordFile OpenEntries()
+    {
+        _base = 0;
+        _baseTerm = 0;
+        _offsets.Clear();
+        _terms.Clear();
+        return RecordFile.Open(_logPath, (offset, payload) =>
+        {
+            if (offset == 0 && payload.Length == BaseRecordSize)
+            {
+                _base = BinaryPrimitives.ReadInt64LittleEndian(payload);
+                _baseTerm = BinaryPrimitives.ReadInt64LittleEndian(payload[8..]);
+                return;
+            }
+
+            var entry = DecodeEntry(payload);
+            var expected = _base + _offsets.Count + 1;
+            if (entry.Index != expected)
+                throw new InvalidDataException($"Log is not contiguous: expected index {expected}, found {entry.Index}.");
+            _offsets.Add(offset);
+            _terms.Add(entry.Term);
+        });
+    }
+
+    private long Last => _base + _offsets.Count;
+
+    /// <summary>The first index still held; entries below it were removed by <see cref="CompactThrough"/>.</summary>
+    public long FirstIndex
+    {
+        get
+        {
+            lock (_gate)
+                return _base + 1;
+        }
+    }
+
     public long LastIndex
     {
         get
         {
             lock (_gate)
-                return _offsets.Count;
+                return Last;
         }
     }
 
@@ -82,18 +123,20 @@ public sealed class RaftLog : IDisposable
         get
         {
             lock (_gate)
-                return _terms.Count == 0 ? 0 : _terms[^1];
+                return _terms.Count == 0 ? _baseTerm : _terms[^1];
         }
     }
 
-    /// <summary>Returns the term at <paramref name="index"/>, 0 for index 0, or null if absent.</summary>
+    /// <summary>Returns the term at <paramref name="index"/>, 0 for index 0, or null if absent. The last compacted index keeps its term.</summary>
     public long? GetTerm(long index)
     {
         lock (_gate)
         {
             if (index == 0)
                 return 0;
-            return index >= 1 && index <= _terms.Count ? _terms[(int)(index - 1)] : null;
+            if (index == _base)
+                return _baseTerm;
+            return index > _base && index <= Last ? _terms[(int)(index - _base - 1)] : null;
         }
     }
 
@@ -109,8 +152,8 @@ public sealed class RaftLog : IDisposable
         lock (_gate)
         {
             ThrowIfDisposed();
-            var expected = _offsets.Count + 1L;
-            var previousTerm = _terms.Count == 0 ? 0 : _terms[^1];
+            var expected = Last + 1;
+            var previousTerm = _terms.Count == 0 ? _baseTerm : _terms[^1];
             foreach (var entry in entries)
             {
                 if (entry.Index != expected)
@@ -146,7 +189,7 @@ public sealed class RaftLog : IDisposable
         lock (_gate)
         {
             ThrowIfDisposed();
-            return index >= 1 && index <= _offsets.Count ? ReadEntry(index) : null;
+            return index > _base && index <= Last ? ReadEntry(index) : null;
         }
     }
 
@@ -156,7 +199,7 @@ public sealed class RaftLog : IDisposable
         {
             ThrowIfDisposed();
             var result = new List<RaftLogEntry>();
-            for (var index = Math.Max(startIndex, 1); index <= _offsets.Count && result.Count < maxCount; index++)
+            for (var index = Math.Max(startIndex, _base + 1); index <= Last && result.Count < maxCount; index++)
                 result.Add(ReadEntry(index));
             return result;
         }
@@ -168,14 +211,55 @@ public sealed class RaftLog : IDisposable
         lock (_gate)
         {
             ThrowIfDisposed();
-            fromIndex = Math.Max(fromIndex, 1);
-            if (fromIndex > _offsets.Count)
+            fromIndex = Math.Max(fromIndex, _base + 1);
+            if (fromIndex > Last)
                 return;
 
-            var position = (int)(fromIndex - 1);
+            var position = (int)(fromIndex - _base - 1);
             _entries.TruncateTo(_offsets[position]);
             _offsets.RemoveRange(position, _offsets.Count - position);
             _terms.RemoveRange(position, _terms.Count - position);
+        }
+    }
+
+    /// <summary>
+    /// Discards every entry up to and including <paramref name="index"/>, which a snapshot must already cover.
+    /// The term at <paramref name="index"/> stays available so the next append can be checked against it.
+    /// </summary>
+    public void CompactThrough(long index)
+    {
+        lock (_gate)
+        {
+            ThrowIfDisposed();
+            if (index <= _base)
+                return;
+            if (index > Last)
+                throw new ArgumentOutOfRangeException(nameof(index), $"Index {index} is beyond the last index {Last}.");
+
+            var position = (int)(index - _base);
+            var term = _terms[position - 1];
+            var temp = _logPath + ".tmp";
+            File.Delete(temp);
+            using (var next = RecordFile.Open(temp, static (_, _) => { }))
+            {
+                var header = new byte[BaseRecordSize];
+                BinaryPrimitives.WriteInt64LittleEndian(header, index);
+                BinaryPrimitives.WriteInt64LittleEndian(header.AsSpan(8), term);
+                next.Append(header);
+                for (var i = position; i < _offsets.Count; i++)
+                    next.Append(_entries.Read(_offsets[i]));
+                next.Flush();
+            }
+
+            _entries.Dispose();
+            try
+            {
+                File.Move(temp, _logPath, overwrite: true);
+            }
+            finally
+            {
+                _entries = OpenEntries();
+            }
         }
     }
 
@@ -232,7 +316,7 @@ public sealed class RaftLog : IDisposable
 
     private void ThrowIfDisposed() => ObjectDisposedException.ThrowIf(_disposed, this);
 
-    private RaftLogEntry ReadEntry(long index) => DecodeEntry(_entries.Read(_offsets[(int)(index - 1)]));
+    private RaftLogEntry ReadEntry(long index) => DecodeEntry(_entries.Read(_offsets[(int)(index - _base - 1)]));
 
     private static byte[] EncodeEntry(RaftLogEntry entry)
     {

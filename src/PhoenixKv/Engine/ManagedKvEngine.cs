@@ -16,6 +16,9 @@ public sealed partial class ManagedKvEngine : IKvEngine
     internal sealed record Snapshot(long TxnId, TreeInfo Catalog);
 
     private readonly IPageFile _file;
+    private readonly ProcessCoordinator? _coordinator;
+    private readonly bool _readOnly;
+    private readonly Lock _refreshGate = new();
     private readonly Lock _gate = new();
     private readonly SemaphoreSlim _writer = new(1, 1);
     private readonly Dictionary<long, int> _readers = [];
@@ -26,29 +29,78 @@ public sealed partial class ManagedKvEngine : IKvEngine
     private long _nextPage;
     private Exception? _fault;
     private bool _disposed;
+    private (long Txn, long Min) _cacheEpoch = (-1, -1);
 
     /// <summary>Opens or creates an engine over a page file. The engine owns and disposes the file.</summary>
     public ManagedKvEngine(IPageFile file)
+        : this(file, coordinator: null, readOnly: false)
+    {
+    }
+
+    private ManagedKvEngine(IPageFile file, ProcessCoordinator? coordinator, bool readOnly)
     {
         ArgumentNullException.ThrowIfNull(file);
         PageFormat.ValidatePageSize(file.PageSize);
         _file = file;
+        _coordinator = coordinator;
+        _readOnly = readOnly;
         try
         {
-            _current = Recover();
+            _current = readOnly ? LoadReadOnly() : Recover();
         }
         catch
         {
             file.Dispose();
+            coordinator?.Dispose();
             throw;
         }
     }
 
+    /// <summary>Opens or creates a database file for writing. Other processes may read it concurrently with <see cref="OpenReadOnly"/>.</summary>
+    /// <exception cref="KvDatabaseInUseException">The file is already open in this or another process.</exception>
     public static ManagedKvEngine Open(string path, int pageSize = 4096, int cachePages = 16384)
     {
         ArgumentException.ThrowIfNullOrEmpty(path);
-        return new ManagedKvEngine(new FilePageStore(path, pageSize, cachePages));
+        PageFormat.ValidatePageSize(pageSize);
+        var coordinator = ProcessCoordinator.OpenWriter(path);
+        try
+        {
+            return new ManagedKvEngine(new FilePageStore(path, pageSize, cachePages), coordinator, readOnly: false);
+        }
+        catch
+        {
+            coordinator.Dispose();
+            throw;
+        }
     }
+
+    /// <summary>
+    /// Opens an existing file for reading while another process may be writing it. Each transaction sees the latest
+    /// commit at the moment it begins. If the lock file cannot be used (read-only media) the engine runs without
+    /// coordination, which is only safe while no process is writing the file.
+    /// </summary>
+    public static ManagedKvEngine OpenReadOnly(string path, int cachePages = 16384)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(path);
+        int pageSize;
+        using (var probe = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+        {
+            pageSize = MetaPage.ProbePageSize(probe) ?? throw new InvalidDataException("The file is not a PhoenixKv database.");
+        }
+
+        var coordinator = ProcessCoordinator.OpenReader(path);
+        try
+        {
+            return new ManagedKvEngine(new FilePageStore(path, pageSize, cachePages, readOnly: true), coordinator, readOnly: true);
+        }
+        catch
+        {
+            coordinator.Dispose();
+            throw;
+        }
+    }
+
+    public bool IsReadOnly => _readOnly;
 
     public static ManagedKvEngine OpenInMemory(int pageSize = 4096) => new(new MemoryPageStore(pageSize));
 
@@ -61,6 +113,14 @@ public sealed partial class ManagedKvEngine : IKvEngine
         var nameBytes = Encoding.UTF8.GetBytes(name);
         KvLimits.ThrowIfInvalidKey(nameBytes);
         options ??= new KvDatabaseOptions();
+        if (_readOnly)
+        {
+            using var read = BeginRead();
+            var found = read.FindDatabase(name, nameBytes, options)
+                ?? throw new InvalidOperationException($"Database '{name}' does not exist.");
+            lock (_gate)
+                return _handles.TryAdd(name, found) ? found : _handles[name];
+        }
 
         lock (_gate)
         {
@@ -84,6 +144,8 @@ public sealed partial class ManagedKvEngine : IKvEngine
     public IKvTransaction BeginTransaction(KvTransactionMode mode = KvTransactionMode.Read)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+        if (mode == KvTransactionMode.Write && _readOnly)
+            throw new InvalidOperationException("The engine was opened read-only.");
         return mode == KvTransactionMode.Write ? BeginWrite() : BeginRead();
     }
 
@@ -94,10 +156,14 @@ public sealed partial class ManagedKvEngine : IKvEngine
 
         _disposed = true;
         _file.Dispose();
+        _coordinator?.Dispose();
     }
 
     private ManagedKvTransaction BeginRead()
     {
+        if (_readOnly)
+            return BeginReadOnly();
+
         lock (_gate)
         {
             var snapshot = _current;
@@ -122,6 +188,10 @@ public sealed partial class ManagedKvEngine : IKvEngine
                 floor = _readers.Count == 0 ? snapshot.TxnId : _readers.Keys.Min();
             }
 
+            // Read after the snapshot: a reader in another process publishes its slot before it verifies the snapshot.
+            if (_coordinator?.MinExternalReader() is { } external)
+                floor = Math.Min(floor, external);
+
             var reusable = _pending.Where(e => e.TxnId <= floor).SelectMany(e => e.Pages);
             return new ManagedKvTransaction(this, snapshot, new WritePages(_file, _nextPage, reusable), floor);
         }
@@ -132,15 +202,107 @@ public sealed partial class ManagedKvEngine : IKvEngine
         }
     }
 
+    private ManagedKvTransaction BeginReadOnly()
+    {
+        var file = (IRefreshablePageFile)_file;
+        lock (_refreshGate)
+        {
+            while (true)
+            {
+                var meta = ReadLatestMeta(file);
+                bool pinned;
+                lock (_gate)
+                    pinned = _readers.Count > 0;
+
+                if (!pinned)
+                {
+                    // Publish first, then confirm the snapshot is still the latest, so the writer cannot recycle its pages.
+                    _coordinator?.PublishReader(meta.TxnId);
+                    if (ReadLatestMeta(file).TxnId != meta.TxnId)
+                        continue;
+                }
+
+                lock (_gate)
+                {
+                    _readers[meta.TxnId] = _readers.GetValueOrDefault(meta.TxnId) + 1;
+                    var epoch = (meta.TxnId, _readers.Keys.Min());
+                    if (epoch != _cacheEpoch)
+                    {
+                        // Pages freed by older snapshots may have been rewritten since they were cached.
+                        file.ClearCache();
+                        _cacheEpoch = epoch;
+                    }
+
+                    _nextPage = meta.NextPage;
+                    _current = new Snapshot(meta.TxnId, meta.Catalog);
+                    return new ManagedKvTransaction(this, _current, pages: null);
+                }
+            }
+        }
+    }
+
+    private static MetaPage ReadLatestMeta(IRefreshablePageFile file)
+    {
+        file.Refresh();
+        MetaPage? best = null;
+        for (var slot = 0; slot < 2 && slot < file.PageCount; slot++)
+        {
+            try
+            {
+                if (MetaPage.TryDecode(file.ReadPageUncached(slot).Span, file.PageSize, out var meta)
+                    && (best is null || meta.TxnId > best.Value.TxnId))
+                {
+                    best = meta;
+                }
+            }
+            catch (InvalidDataException)
+            {
+                // A meta page being rewritten by the writer; the other slot holds the previous commit.
+            }
+        }
+
+        return best ?? throw new InvalidDataException("The file has no valid meta page.");
+    }
+
+    private Snapshot LoadReadOnly()
+    {
+        var meta = ReadLatestMeta((IRefreshablePageFile)_file);
+        _nextPage = meta.NextPage;
+        return new Snapshot(meta.TxnId, meta.Catalog);
+    }
+
+    /// <summary>Oldest snapshot pinned by a live reader in another process (test hook).</summary>
+    internal long? ExternalReaderFloor() => _coordinator?.MinExternalReader();
+
     internal void EndRead(long txnId)
     {
-        lock (_gate)
+        if (_readOnly)
         {
-            if (_readers[txnId] == 1)
-                _readers.Remove(txnId);
-            else
-                _readers[txnId]--;
+            lock (_refreshGate)
+            {
+                long? min;
+                lock (_gate)
+                {
+                    DropReader(txnId);
+                    min = _readers.Count == 0 ? null : _readers.Keys.Min();
+                }
+
+                _coordinator?.PublishReader(min);
+            }
+
+            return;
         }
+
+        lock (_gate)
+            DropReader(txnId);
+    }
+
+    private void DropReader(long txnId)
+    {
+        if (_readers[txnId] == 1)
+            _readers.Remove(txnId);
+        else
+            _readers[txnId]--;
     }
 
     internal void EndWrite() => _writer.Release();

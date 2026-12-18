@@ -8,7 +8,7 @@ namespace PhoenixKv.Tree;
 /// Every page is checksum-verified when it is read from disk. Pages are not memory-mapped, so an
 /// I/O error surfaces as an exception instead of crashing the process.
 /// </summary>
-public sealed class FilePageStore : IPageWriter, IPageFile
+public sealed class FilePageStore : IPageWriter, IPageFile, IRefreshablePageFile
 {
     private readonly SafeFileHandle _handle;
     private readonly int _capacity;
@@ -17,16 +17,18 @@ public sealed class FilePageStore : IPageWriter, IPageFile
     private readonly Queue<long> _clock = new();
     private long _pageCount;
 
-    public FilePageStore(string path, int pageSize = 4096, int cachePages = 16384)
+    public FilePageStore(string path, int pageSize = 4096, int cachePages = 16384, bool readOnly = false)
     {
         PageFormat.ValidatePageSize(pageSize);
         ArgumentOutOfRangeException.ThrowIfLessThan(cachePages, 1);
         PageSize = pageSize;
         _capacity = cachePages;
-        _handle = File.OpenHandle(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read);
+        _handle = readOnly
+            ? File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)
+            : File.OpenHandle(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.ReadWrite);
         var length = RandomAccess.GetLength(_handle);
         _pageCount = length / pageSize;
-        if (length % pageSize != 0)
+        if (length % pageSize != 0 && !readOnly)
         {
             // A partial trailing page can only come from a write that was interrupted by a crash.
             RandomAccess.SetLength(_handle, _pageCount * pageSize);
@@ -80,19 +82,7 @@ public sealed class FilePageStore : IPageWriter, IPageFile
             if (_cache.TryGetValue(pageNumber, out hit))
                 return hit.Data;
 
-            var data = new byte[PageSize];
-            var filled = 0;
-            while (filled < data.Length)
-            {
-                var read = RandomAccess.Read(_handle, data.AsSpan(filled), (pageNumber * PageSize) + filled);
-                if (read == 0)
-                    throw new EndOfStreamException($"Page {pageNumber} is incomplete on disk.");
-                filled += read;
-            }
-
-            if (!PageFormat.Verify(data))
-                throw new InvalidDataException($"Page {pageNumber} fails its checksum.");
-
+            var data = ReadFromDisk(pageNumber);
             _cache[pageNumber] = new CachedPage(data);
             _clock.Enqueue(pageNumber);
             Evict();
@@ -100,9 +90,53 @@ public sealed class FilePageStore : IPageWriter, IPageFile
         }
     }
 
+    public void Refresh()
+    {
+        lock (_gate)
+            _pageCount = RandomAccess.GetLength(_handle) / PageSize;
+    }
+
+    public void ClearCache()
+    {
+        lock (_gate)
+        {
+            _cache.Clear();
+            _clock.Clear();
+        }
+    }
+
+    public ReadOnlyMemory<byte> ReadPageUncached(long pageNumber)
+    {
+        lock (_gate)
+        {
+            if (pageNumber < 0 || pageNumber >= _pageCount)
+                throw new ArgumentOutOfRangeException(nameof(pageNumber));
+
+            return ReadFromDisk(pageNumber);
+        }
+    }
+
     public void Flush() => RandomAccess.FlushToDisk(_handle);
 
     public void Dispose() => _handle.Dispose();
+
+    private byte[] ReadFromDisk(long pageNumber)
+    {
+        var data = new byte[PageSize];
+        var filled = 0;
+        while (filled < data.Length)
+        {
+            var read = RandomAccess.Read(_handle, data.AsSpan(filled), (pageNumber * PageSize) + filled);
+            if (read == 0)
+                throw new EndOfStreamException($"Page {pageNumber} is incomplete on disk.");
+            filled += read;
+        }
+
+        if (!PageFormat.Verify(data))
+            throw new InvalidDataException($"Page {pageNumber} fails its checksum.");
+
+        return data;
+    }
 
     // Second-chance eviction. The queue can hold stale numbers for pages invalidated by a write; they are skipped.
     private void Evict()

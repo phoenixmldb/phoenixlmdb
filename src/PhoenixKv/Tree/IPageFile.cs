@@ -14,3 +14,16 @@ public interface IPageFile : IPageReader, IDisposable
 
     void Flush();
 }
+
+/// <summary>A page file that another process may be changing, so it must be re-examined before each snapshot.</summary>
+public interface IRefreshablePageFile : IPageFile
+{
+    /// <summary>Re-reads the file length.</summary>
+    void Refresh();
+
+    /// <summary>Forgets every cached page.</summary>
+    void ClearCache();
+
+    /// <summary>Reads and verifies a page straight from disk, bypassing the cache.</summary>
+    ReadOnlyMemory<byte> ReadPageUncached(long pageNumber);
+}

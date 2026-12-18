@@ -13,37 +13,25 @@ public sealed partial class ManagedKvEngine
     public KvEngineStatistics GetStatistics()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        Snapshot snapshot;
-        lock (_gate)
+        using var read = BeginRead();
+        var snapshot = read.Snapshot;
+        long entries = 0, branches = 0, leaves = 0, overflow = 0;
+        var depth = 0;
+        if (snapshot.Catalog.Root >= 0)
         {
-            snapshot = _current;
-            _readers[snapshot.TxnId] = _readers.GetValueOrDefault(snapshot.TxnId) + 1;
-        }
-
-        try
-        {
-            long entries = 0, branches = 0, leaves = 0, overflow = 0;
-            var depth = 0;
-            if (snapshot.Catalog.Root >= 0)
+            var cursor = new BTreeReader(_file, snapshot.Catalog).CreateCursor();
+            for (var ok = cursor.MoveFirst(); ok; ok = cursor.MoveNext())
             {
-                var cursor = new BTreeReader(_file, snapshot.Catalog).CreateCursor();
-                for (var ok = cursor.MoveFirst(); ok; ok = cursor.MoveNext())
-                {
-                    var tree = ManagedKvTransaction.DecodeTree(cursor.Value);
-                    entries += tree.Count;
-                    depth = Math.Max(depth, tree.Height);
-                    if (tree.Root >= 0)
-                        Walk(tree.Root, 1, tree.Height, ref branches, ref leaves, ref overflow);
-                }
+                var tree = ManagedKvTransaction.DecodeTree(cursor.Value);
+                entries += tree.Count;
+                depth = Math.Max(depth, tree.Height);
+                if (tree.Root >= 0)
+                    Walk(tree.Root, 1, tree.Height, ref branches, ref leaves, ref overflow);
             }
+        }
 
-            return new KvEngineStatistics(
-                _file.PageCount * _file.PageSize, Volatile.Read(ref _nextPage) * _file.PageSize, entries, depth, branches, leaves, overflow);
-        }
-        finally
-        {
-            EndRead(snapshot.TxnId);
-        }
+        return new KvEngineStatistics(
+            _file.PageCount * _file.PageSize, Volatile.Read(ref _nextPage) * _file.PageSize, entries, depth, branches, leaves, overflow);
     }
 
     /// <summary>
@@ -54,6 +42,8 @@ public sealed partial class ManagedKvEngine
     {
         ArgumentNullException.ThrowIfNull(output);
         ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_readOnly)
+            throw new NotSupportedException("A read-only engine cannot copy the file; copy from the writing process.");
 
         _writer.Wait();
         try

@@ -189,6 +189,21 @@ internal sealed class ManagedKvTransaction : IKvTransaction
         return handle;
     }
 
+    internal ManagedKvEngine.Snapshot Snapshot => _snapshot;
+
+    /// <summary>Looks a database up in the catalog without creating it.</summary>
+    internal ManagedDatabase? FindDatabase(string name, byte[] nameBytes, KvDatabaseOptions options)
+    {
+        EnsureActive();
+        var cursor = new BTreeReader(Reader, _catalog).CreateCursor();
+        if (_catalog.Root < 0 || !cursor.SetKey(nameBytes))
+            return null;
+
+        if (DecodeTree(cursor.Value).Duplicates != options.AllowDuplicates)
+            throw new InvalidOperationException($"Database '{name}' already exists with a different duplicate-values setting.");
+        return new ManagedDatabase(name, nameBytes, options);
+    }
+
     private TreeState Tree(IKvDatabase db)
     {
         if (db is not ManagedDatabase handle)

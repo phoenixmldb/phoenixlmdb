@@ -44,6 +44,16 @@ should be added as another subclass of the conformance suite and another side of
 - Empty values are rejected in duplicate databases (`MDB_BAD_VALSIZE`).
 - `NoOverwrite` in a duplicate database fails when the key exists, regardless of value.
 
+## Cross-process access
+
+One writer process plus any number of read-only reader processes (`ManagedKvEngine.OpenReadOnly`).
+
+- A sidecar directory `<file>.locks/` holds the writer lock, 128 reader slot files and a slot table. Locks are file handles opened with `FileShare.None`, so the kernel releases them when a process dies.
+- A reader publishes the txn it pins; the writer never reuses pages freed at or after the oldest published txn. Dead readers are detected by probing their slot file.
+- A second writer, or a second open of the same path in one process, throws `KvDatabaseInUseException`.
+- Read-only engines cannot write, create databases or `CopyTo`. If the lock directory is unusable the reader runs lockless (safe only with no writer).
+- Limits: 128 reader processes. Tested on Linux only; Windows and macOS are untested.
+
 ## PhoenixmlDb adapter
 
 `src/PhoenixKv.PhoenixmlDb` implements `PhoenixmlDb.Core.Storage.IStorageEngine` (`ManagedStorageEngine`) over the

@@ -61,4 +61,31 @@ internal readonly record struct MetaPage(long TxnId, TreeInfo Catalog, long Next
             BinaryPrimitives.ReadInt32LittleEndian(body[60..]));
         return true;
     }
+
+    /// <summary>Reads the page size recorded in a meta page of an existing file without trusting anything else in it.</summary>
+    public static int? ProbePageSize(Stream file)
+    {
+        Span<byte> head = stackalloc byte[BodyOffset + 16];
+        for (var size = PageFormat.MinPageSize; size <= PageFormat.MaxPageSize; size *= 2)
+        {
+            foreach (var offset in new[] { 0L, size })
+            {
+                if (offset >= file.Length)
+                    continue;
+
+                file.Position = offset;
+                if (file.Read(head) != head.Length)
+                    continue;
+
+                var body = head[BodyOffset..];
+                if (BinaryPrimitives.ReadUInt64LittleEndian(body) == Magic
+                    && BinaryPrimitives.ReadInt32LittleEndian(body[12..]) == size)
+                {
+                    return size;
+                }
+            }
+        }
+
+        return null;
+    }
 }

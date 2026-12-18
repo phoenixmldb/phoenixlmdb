@@ -29,7 +29,7 @@ internal sealed class ManagedKvTransaction : IKvTransaction
     private readonly WritePages? _pages;
     private readonly BTreeWriter? _writer;
     private readonly long _reusableThrough;
-    private readonly Dictionary<ManagedDatabase, TreeState> _trees = [];
+    private Dictionary<ManagedDatabase, TreeState>? _trees;
     private TreeInfo _catalog;
     private State _state = State.Active;
 
@@ -52,7 +52,7 @@ internal sealed class ManagedKvTransaction : IKvTransaction
     {
         EnsureActive();
         KvLimits.ThrowIfInvalidKey(key);
-        var info = Tree(db).Info;
+        var info = ReadInfo(db);
         if (info.Root >= 0)
         {
             var fast = BTreeReader.TryGetFast(Reader, info, key, out value);
@@ -116,7 +116,7 @@ internal sealed class ManagedKvTransaction : IKvTransaction
 
         try
         {
-            foreach (var (db, state) in _trees)
+            foreach (var (db, state) in _trees ?? [])
             {
                 if (state.IsNew || state.Info != state.Original)
                     _catalog = _writer!.Put(_catalog, db.NameBytes, EncodeTree(state.Info));
@@ -160,7 +160,7 @@ internal sealed class ManagedKvTransaction : IKvTransaction
             throw new InvalidOperationException("Cannot write in a read transaction.");
     }
 
-    internal BTreeCursor OpenTreeCursor(ManagedDatabase db) => new BTreeReader(Reader, Tree(db).Info).CreateCursor();
+    internal BTreeCursor OpenTreeCursor(ManagedDatabase db) => new BTreeReader(Reader, ReadInfo(db)).CreateCursor();
 
     internal bool DeleteEntry(ManagedDatabase db, byte[] key, byte[] value)
     {
@@ -185,7 +185,7 @@ internal sealed class ManagedKvTransaction : IKvTransaction
         }
 
         var handle = new ManagedDatabase(name, nameBytes, options);
-        _trees[handle] = new TreeState(TreeInfo.Empty(options.AllowDuplicates), isNew: true);
+        (_trees ??= [])[handle] = new TreeState(TreeInfo.Empty(options.AllowDuplicates), isNew: true);
         return handle;
     }
 
@@ -204,11 +204,26 @@ internal sealed class ManagedKvTransaction : IKvTransaction
         return new ManagedDatabase(name, nameBytes, options);
     }
 
+    /// <summary>The tree of <paramref name="db"/> for reading; read transactions share a per-snapshot cache on the handle.</summary>
+    private TreeInfo ReadInfo(IKvDatabase db)
+    {
+        if (_pages is not null || db is not ManagedDatabase handle)
+            return Tree(db).Info;
+
+        var cached = handle.Latest;
+        if (cached is not null && cached.TxnId == _snapshot.TxnId)
+            return cached.Info;
+
+        var info = Tree(handle).Info;
+        handle.Latest = new ManagedDatabase.SnapshotTree(_snapshot.TxnId, info);
+        return info;
+    }
+
     private TreeState Tree(IKvDatabase db)
     {
         if (db is not ManagedDatabase handle)
             throw new ArgumentException("The database handle belongs to another engine.", nameof(db));
-        if (_trees.TryGetValue(handle, out var state))
+        if (_trees is not null && _trees.TryGetValue(handle, out var state))
             return state;
 
         var cursor = new BTreeReader(Reader, _catalog).CreateCursor();
@@ -216,7 +231,7 @@ internal sealed class ManagedKvTransaction : IKvTransaction
             throw new InvalidOperationException($"Database '{handle.Name}' was created after this transaction began.");
 
         state = new TreeState(DecodeTree(cursor.Value));
-        _trees[handle] = state;
+        (_trees ??= [])[handle] = state;
         return state;
     }
 

@@ -14,7 +14,7 @@ internal sealed class LightningKvEngine : IKvEngine
     private readonly object _openLock = new();
     private readonly ConcurrentDictionary<string, LightningKvDatabase> _databases = new(StringComparer.Ordinal);
 
-    public LightningKvEngine(string path, bool noSync = true, long mapSize = 256L * 1024 * 1024)
+    public LightningKvEngine(string path, bool noSync = true, long mapSize = 16L * 1024 * 1024)
     {
         Directory.CreateDirectory(path);
         _env = new LightningEnvironment(path)

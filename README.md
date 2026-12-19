@@ -20,7 +20,9 @@ published. Contributions are welcome under the agreement in [CONTRIBUTING.md](CO
   observable behaviour; the on-disk format is our own. Existing LMDB data would need an export/import tool.
 - **Duplicates are (key, value) pairs** ordered by key and then value, for the secondary indexes that
   use `DUPSORT` today. Values in duplicate databases are 1..511 bytes.
-- **Targets:** `net10.0`, plus `net11.0` automatically when an 11.x SDK is installed.
+- **Targets:** `net10.0`, plus `net11.0` automatically when an 11.x SDK is installed. net11 (runtime 11.0.1) builds
+  warning-free and passes every test suite and the NativeAOT smoke test locally; CI still runs net10 only. .NET 8 and 9
+  are out of support and not targeted.
 
 ## Layout
 

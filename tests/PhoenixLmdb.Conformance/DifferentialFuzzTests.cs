@@ -222,6 +222,8 @@ public static class DifferentialFuzzer
 
 public sealed class DifferentialFuzzTests : IDisposable
 {
+    private const int FileBackedSeeds = 10;
+
     private readonly string _directory = TestDirectory.Create();
 
     public void Dispose() => TestDirectory.Delete(_directory);
@@ -268,7 +270,11 @@ public sealed class DifferentialFuzzTests : IDisposable
             expected = DifferentialFuzzer.Run(model, seed, Steps);
 
         List<string> actual;
-        using (var managed = PhoenixLmdb.Engine.ManagedKvEngine.Open(Path.Combine(_directory, $"managed-{seed}.plmdb")))
+        // Every file commit fsyncs, which is very slow on Windows; the first seeds cover the file
+        // path and the rest run on the in-memory store, which shares the tree and commit logic.
+        using (var managed = seed <= FileBackedSeeds
+            ? PhoenixLmdb.Engine.ManagedKvEngine.Open(Path.Combine(_directory, $"managed-{seed}.plmdb"))
+            : PhoenixLmdb.Engine.ManagedKvEngine.OpenInMemory())
             actual = DifferentialFuzzer.Run(managed, seed, Steps);
 
         for (var i = 0; i < Math.Min(expected.Count, actual.Count); i++)

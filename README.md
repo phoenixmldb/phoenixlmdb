@@ -13,9 +13,9 @@ published. Contributions are welcome under the agreement in [CONTRIBUTING.md](CO
 
 ## Design decisions
 
-- **Single process, multi-threaded.** One writer at a time plus lock-free MVCC snapshot readers.
-  Multi-device sharing is handled by Raft replication over gRPC, so there is no cross-process
-  locking or shared-memory reader table.
+- **One writer, many readers.** One writer at a time plus lock-free MVCC snapshot readers, across
+  threads and (read-only) across processes. Multi-device sharing is handled by Raft replication
+  over gRPC, so there is no multi-writer or networked locking.
 - **Logical compatibility, not file compatibility.** LMDB (through LightningDB) is the *oracle* for
   observable behaviour; the on-disk format is our own. Existing LMDB data would need an export/import tool.
 - **Duplicates are (key, value) pairs** ordered by key and then value, for the secondary indexes that
@@ -73,6 +73,21 @@ only reaches the drive's cache, and the runtime switched `RandomAccess.FlushToDi
 an `fsync` fallback on file systems that reject it). That is one reason the project targets .NET 10 or later. It is
 slower than Linux, but a committed transaction survives power loss. This is verified from the runtime source, not by
 a test on a Mac.
+
+## ARM and Android
+
+Nothing in the engine depends on the CPU architecture, so ARM64 and 32-bit ARM need no special handling:
+
+- The file format is explicitly little-endian (`BinaryPrimitives`) and is read through spans, so there are no
+  unaligned or endian-dependent accesses. There is no memory-mapped I/O, so page-size differences (16 KB pages on
+  Apple silicon and some Android devices) do not matter.
+- ARM's weaker memory model is handled by publishing the lock-free page cache with `Volatile.Write` and reading it
+  with `Volatile.Read` (release/acquire). Every other shared 64-bit field is read under the store lock or through
+  `Volatile`, so 32-bit ARM cannot tear a value.
+- Android reports `OperatingSystem.IsLinux() == false`, so commits use the runtime's `RandomAccess.FlushToDisk`,
+  which is `fsync`. That is a full durable flush there, so the `fdatasync` shortcut is not needed.
+- Apple-silicon macOS (the `macos-latest` CI runner) already runs the full suite. Android and 32-bit ARM are reviewed
+  from the code, not run on a device. The Mobile project is still tabled.
 
 ## Cross-process access
 

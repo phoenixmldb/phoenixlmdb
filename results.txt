@@ -1,0 +1,14 @@
+OS: Microsoft Windows 10.0.22621, .NET 10.0.14, 8 cores
+Directory: C:\plmdb-bench  (the result depends on the drive this is on)
+Drive: HFM512GDGTNG-87A0A, SSD, NVMe (write cache setting not checked; single run)
+
+ms per commit            1 put     100 puts   5000 puts   killed-process recovery
+flush                      7.827      16.389     113.136   ok (303 commits)
+writethrough               0.674      10.962     191.326   ok (6314 commits)
+writethrough+flush         6.435      15.250     190.555   ok (442 commits)
+writethrough-meta          3.425       8.886      89.169   ok (828 commits)
+overlapped                 0.613      11.726     160.194   ok (4621 commits)
+lightning                  3.425       8.677      72.198   ok (802 commits)
+
+Recovery check = the writer process was killed mid-run and every acknowledged commit was found after
+reopening. It does not prove power-loss safety; only a power cut or VM reset can.

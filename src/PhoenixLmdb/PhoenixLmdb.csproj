@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <RootNamespace>PhoenixLmdb</RootNamespace>
-    <Description>Managed, single-process, multi-thread MVCC key-value storage engine.</Description>
+    <Description>Managed MVCC key-value storage engine: one writer, snapshot readers across threads and processes, fully durable.</Description>
     <IsAotCompatible>true</IsAotCompatible>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>

@@ -13,6 +13,7 @@ namespace PhoenixLmdb;
 /// </remarks>
 public interface IKvTransaction : IDisposable
 {
+    /// <summary>Whether this is a read or a write transaction.</summary>
     KvTransactionMode Mode { get; }
 
     /// <summary>Gets the value for a key. In a duplicate database this is the smallest value.</summary>

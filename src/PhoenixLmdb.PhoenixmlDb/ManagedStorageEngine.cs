@@ -6,18 +6,26 @@ namespace PhoenixLmdb.PhoenixmlDb;
 /// <summary>Thrown when NoOverwrite or NoDuplicateData rejects a put, matching LMDB's KEYEXIST behaviour.</summary>
 public sealed class StorageKeyExistsException : InvalidOperationException
 {
+    /// <summary>Creates the exception with the default message.</summary>
     public StorageKeyExistsException() : base("The key or key/value pair already exists.") { }
 
+    /// <summary>Creates the exception with a message.</summary>
+    /// <param name="message">What went wrong.</param>
     public StorageKeyExistsException(string message) : base(message) { }
 
+    /// <summary>Creates the exception with a message and the exception that caused it.</summary>
+    /// <param name="message">What went wrong.</param>
+    /// <param name="innerException">The underlying exception.</param>
     public StorageKeyExistsException(string message, Exception innerException) : base(message, innerException) { }
 }
 
 /// <summary>Settings for <see cref="ManagedStorageEngine"/>.</summary>
 public sealed record ManagedStorageOptions
 {
+    /// <summary>Page size in bytes. Use the value the file was created with when reopening it (read-only opens detect it). Default 4096.</summary>
     public int PageSize { get; init; } = 4096;
 
+    /// <summary>Maximum number of pages held in the page cache. Default 16384.</summary>
     public int CachePages { get; init; } = 16384;
 
     /// <summary>
@@ -37,12 +45,18 @@ public sealed class ManagedStorageEngine : IStorageEngine
 {
     private readonly ManagedKvEngine _engine;
 
+    /// <summary>Wraps an existing engine. Disposing this object disposes <paramref name="engine"/>.</summary>
+    /// <param name="engine">Engine to adapt.</param>
     public ManagedStorageEngine(ManagedKvEngine engine)
     {
         ArgumentNullException.ThrowIfNull(engine);
         _engine = engine;
     }
 
+    /// <summary>Opens or creates a database file according to <paramref name="options"/>.</summary>
+    /// <param name="path">Database file path.</param>
+    /// <param name="options">Page size, cache size and read-only mode; defaults when null.</param>
+    /// <exception cref="KvDatabaseInUseException">A writer was requested and the file is already open for writing.</exception>
     public static ManagedStorageEngine Open(string path, ManagedStorageOptions? options = null)
     {
         options ??= new ManagedStorageOptions();
@@ -51,10 +65,16 @@ public sealed class ManagedStorageEngine : IStorageEngine
             : ManagedKvEngine.Open(path, options.PageSize, options.CachePages));
     }
 
+    /// <summary>Creates a non-durable in-memory engine that is discarded on dispose.</summary>
     public static ManagedStorageEngine OpenInMemory() => new(ManagedKvEngine.OpenInMemory());
 
+    /// <summary>True when opened with <see cref="ManagedStorageOptions.ReadOnly"/>.</summary>
     public bool IsReadOnly => _engine.IsReadOnly;
 
+    /// <summary>Opens or creates a named database.</summary>
+    /// <param name="name">Database name.</param>
+    /// <param name="options">Only <c>AllowDuplicates</c> is supported; defaults when null.</param>
+    /// <exception cref="NotSupportedException">An integer or reverse key/duplicate ordering was requested.</exception>
     public IDatabase OpenDatabase(string name, DatabaseOptions? options = null)
     {
         options ??= new DatabaseOptions();
@@ -65,10 +85,13 @@ public sealed class ManagedStorageEngine : IStorageEngine
         return new ManagedDatabaseHandle(handle, options);
     }
 
+    /// <summary>Begins a read or write transaction; a write transaction waits for any other writer.</summary>
+    /// <param name="mode">Transaction mode.</param>
     public IStorageTransaction BeginTransaction(TransactionMode mode = TransactionMode.Read) =>
         new ManagedStorageTransaction(
             _engine.BeginTransaction(mode == TransactionMode.Write ? KvTransactionMode.Write : KvTransactionMode.Read), mode);
 
+    /// <summary>Returns file size, used size, entry count and page statistics for the engine.</summary>
     public StorageStatistics GetStatistics()
     {
         var s = _engine.GetStatistics();
@@ -84,6 +107,8 @@ public sealed class ManagedStorageEngine : IStorageEngine
         };
     }
 
+    /// <summary>Returns a completed task; every commit is already durable.</summary>
+    /// <param name="cancellationToken">Ignored.</param>
     public ValueTask FlushAsync(CancellationToken cancellationToken = default) => ValueTask.CompletedTask;
 
     /// <remarks>Compaction is not implemented; <paramref name="compact"/> is ignored.</remarks>
@@ -138,8 +163,10 @@ public sealed class ManagedStorageEngine : IStorageEngine
         }
     }
 
+    /// <summary>Disposes the underlying engine.</summary>
     public void Dispose() => _engine.Dispose();
 
+    /// <summary>Disposes the underlying engine synchronously.</summary>
     public ValueTask DisposeAsync()
     {
         Dispose();

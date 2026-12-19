@@ -29,8 +29,10 @@ public sealed class BTreeCursor
 
     private bool Duplicates => _tree.Info.Duplicates;
 
+    /// <inheritdoc cref="IKvCursor.IsPositioned"/>
     public bool IsPositioned => _positioned;
 
+    /// <inheritdoc cref="IKvCursor.Key"/>
     public ReadOnlySpan<byte> Key
     {
         get
@@ -42,6 +44,7 @@ public sealed class BTreeCursor
         }
     }
 
+    /// <inheritdoc cref="IKvCursor.Value"/>
     public ReadOnlySpan<byte> Value
     {
         get
@@ -56,6 +59,7 @@ public sealed class BTreeCursor
         }
     }
 
+    /// <inheritdoc cref="IKvCursor.SetKey"/>
     public bool SetKey(ReadOnlySpan<byte> key)
     {
         KvLimits.ThrowIfInvalidKey(key);
@@ -65,12 +69,14 @@ public sealed class BTreeCursor
         return Unposition();
     }
 
+    /// <inheritdoc cref="IKvCursor.SetRange"/>
     public bool SetRange(ReadOnlySpan<byte> key)
     {
         KvLimits.ThrowIfInvalidKey(key);
         return SeekLowerBound(key, []);
     }
 
+    /// <inheritdoc cref="IKvCursor.MoveFirst"/>
     public bool MoveFirst()
     {
         if (_tree.Info.Root < 0)
@@ -79,6 +85,7 @@ public sealed class BTreeCursor
         return Position();
     }
 
+    /// <inheritdoc cref="IKvCursor.MoveLast"/>
     public bool MoveLast()
     {
         if (_tree.Info.Root < 0)
@@ -87,6 +94,7 @@ public sealed class BTreeCursor
         return Position();
     }
 
+    /// <inheritdoc cref="IKvCursor.MoveNext"/>
     public bool MoveNext()
     {
         if (!_positioned)
@@ -95,6 +103,7 @@ public sealed class BTreeCursor
         return Advance() ? Position() : Unposition();
     }
 
+    /// <inheritdoc cref="IKvCursor.MovePrevious"/>
     public bool MovePrevious()
     {
         if (!_positioned)

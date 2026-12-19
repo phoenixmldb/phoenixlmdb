@@ -4,7 +4,8 @@ using PhoenixLmdb.Tree;
 namespace PhoenixLmdb.Engine;
 
 /// <summary>
-/// Managed copy-on-write B+tree engine: one writer at a time, any number of snapshot readers, in one process.
+/// Managed copy-on-write B+tree engine: one writer at a time, any number of snapshot readers, in this process or in
+/// other processes (see <see cref="OpenReadOnly"/>).
 /// </summary>
 /// <remarks>
 /// A commit writes new pages, flushes, then writes a meta page and flushes again, so a crash leaves either
@@ -101,12 +102,17 @@ public sealed partial class ManagedKvEngine : IKvEngine
         }
     }
 
+    /// <summary>True when the engine was opened with <see cref="OpenReadOnly"/>; write transactions are then rejected.</summary>
     public bool IsReadOnly => _readOnly;
 
+    /// <summary>Creates a non-durable engine that keeps everything in memory and is discarded on dispose.</summary>
+    /// <param name="pageSize">Page size in bytes.</param>
     public static ManagedKvEngine OpenInMemory(int pageSize = 4096) => new(new MemoryPageStore(pageSize));
 
     internal IPageFile File => _file;
 
+    /// <inheritdoc/>
+    /// <exception cref="InvalidOperationException">The engine is read-only and the database does not exist.</exception>
     public IKvDatabase OpenDatabase(string name, KvDatabaseOptions? options = null)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -142,6 +148,8 @@ public sealed partial class ManagedKvEngine : IKvEngine
             return _handles.TryAdd(name, handle) ? handle : _handles[name];
     }
 
+    /// <inheritdoc/>
+    /// <exception cref="InvalidOperationException">A write transaction was requested on a read-only engine.</exception>
     public IKvTransaction BeginTransaction(KvTransactionMode mode = KvTransactionMode.Read)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -150,6 +158,7 @@ public sealed partial class ManagedKvEngine : IKvEngine
         return mode == KvTransactionMode.Write ? BeginWrite() : BeginRead();
     }
 
+    /// <summary>Closes the file and releases the process locks. Safe to call more than once.</summary>
     public void Dispose()
     {
         if (_disposed)

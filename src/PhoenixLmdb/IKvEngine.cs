@@ -20,7 +20,9 @@ public interface IKvEngine : IDisposable
 /// <summary>A handle to a named database.</summary>
 public interface IKvDatabase
 {
+    /// <summary>The database name passed to <see cref="IKvEngine.OpenDatabase"/>.</summary>
     string Name { get; }
 
+    /// <summary>The options the database was created with.</summary>
     KvDatabaseOptions Options { get; }
 }

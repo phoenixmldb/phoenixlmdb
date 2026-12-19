@@ -3,10 +3,13 @@ namespace PhoenixLmdb.Tree;
 /// <summary>Read-only view of one B+tree in a page store. Safe to share across threads when the pages are immutable.</summary>
 public sealed class BTreeReader(IPageReader pages, TreeInfo info)
 {
+    /// <summary>The page source the tree is read from.</summary>
     public IPageReader Pages { get; } = pages;
 
+    /// <summary>Root, height and size of the tree.</summary>
     public TreeInfo Info { get; } = info;
 
+    /// <summary>Creates a new, unpositioned cursor over the tree.</summary>
     public BTreeCursor CreateCursor() => new(this);
 
     /// <summary>Looks up a key. In a duplicate tree this returns the smallest value.</summary>

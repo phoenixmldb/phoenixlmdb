@@ -6,8 +6,10 @@ public sealed class MemoryPageStore(int pageSize = 4096) : IPageWriter, IPageFil
     private readonly Lock _gate = new();
     private readonly List<byte[]> _pages = [];
 
+    /// <inheritdoc/>
     public int PageSize { get; } = pageSize;
 
+    /// <summary>Number of pages currently held.</summary>
     public int PageCount
     {
         get
@@ -19,6 +21,7 @@ public sealed class MemoryPageStore(int pageSize = 4096) : IPageWriter, IPageFil
 
     long IPageFile.PageCount => PageCount;
 
+    /// <summary>Appends a zero-filled page and returns its number.</summary>
     public long Allocate()
     {
         lock (_gate)
@@ -43,16 +46,19 @@ public sealed class MemoryPageStore(int pageSize = 4096) : IPageWriter, IPageFil
         }
     }
 
+    /// <inheritdoc/>
     public ReadOnlyMemory<byte> ReadPage(long pageNumber)
     {
         lock (_gate)
             return _pages[checked((int)pageNumber)];
     }
 
+    /// <summary>Does nothing; the store is not durable.</summary>
     public void Flush()
     {
     }
 
+    /// <summary>Does nothing; the pages are left to the garbage collector.</summary>
     public void Dispose()
     {
     }

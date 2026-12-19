@@ -14,6 +14,7 @@ public enum KvTransactionMode
 [Flags]
 public enum KvPutOptions
 {
+    /// <summary>No options: overwrite an existing key.</summary>
     None = 0,
 
     /// <summary>
@@ -45,6 +46,8 @@ public static class KvLimits
     /// <summary>Maximum key length in bytes. Also the maximum value length in duplicate databases.</summary>
     public const int MaxKeySize = 511;
 
+    /// <summary>Throws <see cref="ArgumentException"/> when the key is empty or longer than <see cref="MaxKeySize"/> bytes.</summary>
+    /// <param name="key">Key to validate.</param>
     public static void ThrowIfInvalidKey(ReadOnlySpan<byte> key)
     {
         if (key.IsEmpty)
@@ -53,6 +56,8 @@ public static class KvLimits
             throw new ArgumentException($"Key is {key.Length} bytes; the maximum is {MaxKeySize}.", nameof(key));
     }
 
+    /// <summary>Throws <see cref="ArgumentException"/> when a duplicate-database value is empty or longer than <see cref="MaxKeySize"/> bytes.</summary>
+    /// <param name="value">Value to validate.</param>
     public static void ThrowIfInvalidDuplicateValue(ReadOnlySpan<byte> value)
     {
         // LMDB reports MDB_BAD_VALSIZE for empty values in DUPSORT databases, so the contract forbids them.

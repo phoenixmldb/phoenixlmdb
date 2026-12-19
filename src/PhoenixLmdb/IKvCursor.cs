@@ -19,6 +19,7 @@ namespace PhoenixLmdb;
 /// </remarks>
 public interface IKvCursor : IDisposable
 {
+    /// <summary>True when the cursor is on an entry; false initially and after any move that found nothing.</summary>
     bool IsPositioned { get; }
 
     /// <summary>Current key. Throws <see cref="InvalidOperationException"/> when unpositioned.</summary>
@@ -33,12 +34,16 @@ public interface IKvCursor : IDisposable
     /// <summary>Positions on the first key greater than or equal to <paramref name="key"/> (its first duplicate).</summary>
     bool SetRange(ReadOnlySpan<byte> key);
 
+    /// <summary>Positions on the first entry. Returns <see langword="false"/> when the database is empty.</summary>
     bool MoveFirst();
 
+    /// <summary>Positions on the last entry (the greatest value of the greatest key). Returns <see langword="false"/> when the database is empty.</summary>
     bool MoveLast();
 
+    /// <summary>Advances to the next entry; on an unpositioned cursor acts as <see cref="MoveFirst"/>. Returns <see langword="false"/> past the end.</summary>
     bool MoveNext();
 
+    /// <summary>Steps back to the previous entry; on an unpositioned cursor acts as <see cref="MoveLast"/>. Returns <see langword="false"/> before the start.</summary>
     bool MovePrevious();
 
     /// <summary>Moves to the next value of the current key. Always <see langword="false"/> in a plain database.</summary>

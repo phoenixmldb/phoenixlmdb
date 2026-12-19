@@ -1,7 +1,44 @@
 # PhoenixLmdb
 
 A managed (C#, NativeAOT-friendly) ordered key-value storage engine intended to replace native LMDB
-behind PhoenixmlDb's storage layer.
+behind PhoenixmlDb's storage layer. It is fully durable (two flushes per commit), crash-safe via copy-on-write and
+atomic meta pages, and checked against LMDB with a differential fuzzer.
+
+## Quick start
+
+```csharp
+using System.Text;
+using PhoenixLmdb;
+using PhoenixLmdb.Engine;
+
+using var engine = ManagedKvEngine.Open("people.plmdb");
+var people = engine.OpenDatabase("people");
+
+using (var tx = engine.BeginTransaction(KvTransactionMode.Write))
+{
+    tx.Put(people, "ada"u8, "Ada Lovelace"u8);
+    tx.Put(people, "alan"u8, "Alan Turing"u8);
+    tx.Commit(); // durable when this returns
+}
+
+using (var tx = engine.BeginTransaction()) // read transaction: a stable snapshot
+{
+    if (tx.TryGet(people, "ada"u8, out var value))
+        Console.WriteLine(Encoding.UTF8.GetString(value));
+
+    using var cursor = tx.CreateCursor(people);
+    for (var ok = cursor.SetRange("a"u8); ok; ok = cursor.MoveNext())
+        Console.WriteLine($"{Encoding.UTF8.GetString(cursor.Key)} = {Encoding.UTF8.GetString(cursor.Value)}");
+}
+```
+
+## Documentation
+
+- [Architecture](docs/architecture.md): layers, packages, key decisions, test suites
+- [File format](docs/file-format.md): on-disk format specification
+- [Commit protocol](docs/commit-protocol.md): commit, recovery, page reuse, cross-process readers, threading
+- [Raft log](docs/raft-log.md): record formats, durability and recovery of `RaftLog`
+- [Contributing](CONTRIBUTING.md)
 
 ## License
 
@@ -28,9 +65,13 @@ published. Contributions are welcome under the agreement in [CONTRIBUTING.md](CO
 
 | Path | Purpose |
 |---|---|
-| `src/PhoenixLmdb` | The engine contract (`IKvEngine`, `IKvTransaction`, `IKvCursor`) and, later, the engine |
+| `src/PhoenixLmdb` | The engine contract (`IKvEngine`, `IKvTransaction`, `IKvCursor`) and the engine |
+| `src/PhoenixLmdb.PhoenixmlDb` | Adapter implementing PhoenixmlDb's `IStorageEngine` |
+| `tests/PhoenixLmdb.PhoenixmlDb.Tests` | Adapter tests |
+| `tests/PhoenixLmdb.AotSmoke`, `tests/PhoenixLmdb.TestHost` | NativeAOT smoke test; helper process for cross-process tests |
+| `benchmarks/PhoenixLmdb.Benchmarks` | BenchmarkDotNet comparison with LightningDB |
 | `src/PhoenixLmdb.Raft` | Managed Raft log and hard state (term/vote): CRC-framed append-only files, fsync before return, torn-tail recovery, atomic prefix compaction (`CompactThrough`) |
-| `src/PhoenixLmdb/Tree` | Page format, page stores (memory, file+LRU), immutable bulk builder, B+tree reader and cursor |
+| `src/PhoenixLmdb/Tree` | Page format, page stores (memory, file+cache), bulk builder, copy-on-write B+tree writer, reader and cursor |
 | `src/PhoenixLmdb/Engine` | `ManagedKvEngine`: copy-on-write B+tree, alternating meta pages with atomic commit, reader-aware free list, named plain/duplicate databases |
 | `tests/PhoenixLmdb.Tests` | Tree tests (reference-cursor differential, overflow values, multi-level trees, file corruption) and crash-injection tests (crash at every write/flush with whole/lost/torn page outcomes) |
 | `tests/PhoenixLmdb.Raft.Tests` | Crash-cut (every byte offset), corruption, and randomized model tests for the Raft log |
@@ -60,7 +101,7 @@ dotnet publish tests/PhoenixLmdb.AotSmoke -f net10.0 -r linux-x64 -c Release -o 
 ./out/PhoenixLmdb.AotSmoke
 ```
 
-The publish produces no trim or AOT warnings (about 2 MB binary). Verified on linux-x64 only.
+The publish produces no trim or AOT warnings (about 2 MB binary). The CI AOT job runs it on Linux, Windows and macOS.
 
 ## Contract points discovered via the oracle
 
@@ -100,7 +141,7 @@ One writer process plus any number of read-only reader processes (`ManagedKvEngi
 - A second writer, or a second open of the same path in one process, throws `KvDatabaseInUseException`.
 - Through the PhoenixmlDb adapter, use `ManagedStorageOptions { ReadOnly = true }`; `IsReadOnly` then reports `true`.
 - Read-only engines cannot write, create databases or `CopyTo`. If the lock directory is unusable the reader runs lockless (safe only with no writer).
-- Limits: 128 reader processes. Tested on Linux only; Windows and macOS are untested.
+- Limits: 128 reader processes. Exercised on Linux, Windows and macOS by the cross-process tests (separate writer and reader processes). Protocol details: [docs/commit-protocol.md](docs/commit-protocol.md).
 
 ## PhoenixmlDb adapter
 
@@ -110,7 +151,7 @@ managed engine. Differences from the LMDB wrapper: Integer/Reverse key and dupli
 plain put; `BackupTo`/`SnapshotAsync` copy the file under the writer lock and ignore `compact`;
 `ManagedStorageEngine.RestoreFromSnapshotAsync` restores a snapshot. To use it, `DocumentDatabase` and `LmdbRaftLog`
 in PhoenixmlDb must accept an injected `IStorageEngine` instead of constructing `LmdbStorageEngine`, and the
-`GetUsage()` call must go through `GetStatistics()`.
+`GetUsage()` call must go through `GetStatistics()` (tracked in endpointsystems/phoenixml#332).
 
 ## Benchmarks
 

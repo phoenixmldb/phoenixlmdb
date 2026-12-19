@@ -10,6 +10,10 @@ public static class BTreeBuilder
 {
     private readonly record struct Node(byte[] MinKey, byte[] MinValue, long Page);
 
+    /// <summary>Writes the entries to <paramref name="store"/> as a new tree and returns its description.</summary>
+    /// <param name="store">Destination for the new pages.</param>
+    /// <param name="sortedEntries">Entries in strictly ascending order (key, then value when <paramref name="duplicates"/>).</param>
+    /// <param name="duplicates">Whether the tree allows several values per key.</param>
     public static TreeInfo Build(IPageWriter store, IEnumerable<KeyValuePair<byte[], byte[]>> sortedEntries, bool duplicates)
     {
         ArgumentNullException.ThrowIfNull(store);

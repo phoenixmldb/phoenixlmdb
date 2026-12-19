@@ -5,8 +5,8 @@ namespace PhoenixLmdb.Tree;
 /// <summary>
 /// Copy-on-write B+tree mutations. Every change rewrites the pages on the path from the touched leaf
 /// to the root; pages that belonged to a committed state are queued for freeing, never modified, so
-/// readers of older snapshots are unaffected. Pages are split when full and removed when empty;
-/// underfull pages are not merged.
+/// readers of older snapshots are unaffected. Pages are split when full, removed when empty, and merged
+/// into a sibling when a child falls under a quarter full.
 /// </summary>
 internal sealed class BTreeWriter(WritePages pages)
 {

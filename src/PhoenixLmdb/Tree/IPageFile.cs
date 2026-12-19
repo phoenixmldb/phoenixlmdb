@@ -8,8 +8,10 @@ namespace PhoenixLmdb.Tree;
 /// </summary>
 public interface IPageFile : IPageReader, IDisposable
 {
+    /// <summary>Number of pages in the file.</summary>
     long PageCount { get; }
 
+    /// <summary>Writes one page of exactly <see cref="IPageReader.PageSize"/> bytes, extending the file if needed. Not durable until <see cref="Flush"/>.</summary>
     void WritePage(long pageNumber, ReadOnlySpan<byte> page);
 
     /// <summary>Writes consecutive pages starting at <paramref name="firstPage"/>; same guarantees as separate <see cref="WritePage"/> calls.</summary>
@@ -33,6 +35,7 @@ public interface IPageFile : IPageReader, IDisposable
             WritePage(firstPage + i, pages[i]);
     }
 
+    /// <summary>Makes every earlier write durable; returns only once the data has reached stable storage.</summary>
     void Flush();
 
     /// <summary>Releases storage beyond <paramref name="pageCount"/> pages. Callers guarantee that no live snapshot reads those pages.</summary>

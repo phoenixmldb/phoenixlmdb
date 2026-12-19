@@ -21,6 +21,11 @@ public sealed partial class FilePageStore : IPageWriter, IPageFile, IRefreshable
     private readonly List<ReadOnlyMemory<byte>> _gather = [];
     private long _pageCount;
 
+    /// <summary>Opens or creates the page file.</summary>
+    /// <param name="path">File to open; created when missing unless <paramref name="readOnly"/>.</param>
+    /// <param name="pageSize">Page size in bytes; must be valid for the page format and match the file.</param>
+    /// <param name="cachePages">Maximum number of pages kept in the cache; at least 1.</param>
+    /// <param name="readOnly">Opens the file for reading only. Otherwise a partial trailing page left by a crash is truncated.</param>
     public FilePageStore(string path, int pageSize = 4096, int cachePages = 16384, bool readOnly = false)
     {
         PageFormat.ValidatePageSize(pageSize);
@@ -44,8 +49,10 @@ public sealed partial class FilePageStore : IPageWriter, IPageFile, IRefreshable
         }
     }
 
+    /// <inheritdoc/>
     public int PageSize { get; }
 
+    /// <inheritdoc/>
     public long PageCount
     {
         get
@@ -55,12 +62,15 @@ public sealed partial class FilePageStore : IPageWriter, IPageFile, IRefreshable
         }
     }
 
+    /// <summary>Reserves the next page number without writing anything; the page cannot be read back until it is written.</summary>
     public long Allocate()
     {
         lock (_gate)
             return _pageCount++;
     }
 
+    /// <inheritdoc/>
+    /// <exception cref="ArgumentException"><paramref name="page"/> is not exactly one page long.</exception>
     public void WritePage(long pageNumber, ReadOnlySpan<byte> page)
     {
         if (page.Length != PageSize)
@@ -75,6 +85,8 @@ public sealed partial class FilePageStore : IPageWriter, IPageFile, IRefreshable
         }
     }
 
+    /// <inheritdoc/>
+    /// <exception cref="ArgumentException"><paramref name="pages"/> is empty or not a whole number of pages.</exception>
     public void WritePages(long firstPage, ReadOnlySpan<byte> pages)
     {
         if (pages.Length == 0 || pages.Length % PageSize != 0)
@@ -99,6 +111,7 @@ public sealed partial class FilePageStore : IPageWriter, IPageFile, IRefreshable
         }
     }
 
+    /// <inheritdoc/>
     public void Truncate(long pageCount)
     {
         lock (_gate)
@@ -116,8 +129,10 @@ public sealed partial class FilePageStore : IPageWriter, IPageFile, IRefreshable
         }
     }
 
+    /// <inheritdoc/>
     public bool AdoptsWrittenBuffers => true;
 
+    /// <inheritdoc/>
     public void WritePageBuffers(long firstPage, IReadOnlyList<byte[]> pages)
     {
         if (pages.Count == 0)
@@ -144,6 +159,9 @@ public sealed partial class FilePageStore : IPageWriter, IPageFile, IRefreshable
         }
     }
 
+    /// <summary>Returns a cached page, or reads it from disk and verifies its checksum. Cache hits take no lock.</summary>
+    /// <exception cref="ArgumentOutOfRangeException">The page is outside the file.</exception>
+    /// <exception cref="InvalidDataException">The page fails its checksum.</exception>
     public ReadOnlyMemory<byte> ReadPage(long pageNumber)
     {
         var slot = Volatile.Read(ref _slots[(int)pageNumber & _slotMask]);
@@ -177,12 +195,14 @@ public sealed partial class FilePageStore : IPageWriter, IPageFile, IRefreshable
         }
     }
 
+    /// <inheritdoc/>
     public void Refresh()
     {
         lock (_gate)
             _pageCount = RandomAccess.GetLength(_handle) / PageSize;
     }
 
+    /// <inheritdoc/>
     public void ClearCache()
     {
         lock (_gate)
@@ -193,6 +213,7 @@ public sealed partial class FilePageStore : IPageWriter, IPageFile, IRefreshable
         }
     }
 
+    /// <inheritdoc/>
     public ReadOnlyMemory<byte> ReadPageUncached(long pageNumber)
     {
         lock (_gate)
@@ -240,6 +261,7 @@ public sealed partial class FilePageStore : IPageWriter, IPageFile, IRefreshable
     [LibraryImport("libc", EntryPoint = "fdatasync", SetLastError = true)]
     private static partial int FDataSync(int fd);
 
+    /// <summary>Closes the file handle without flushing.</summary>
     public void Dispose() => _handle.Dispose();
 
     private byte[] ReadFromDisk(long pageNumber)

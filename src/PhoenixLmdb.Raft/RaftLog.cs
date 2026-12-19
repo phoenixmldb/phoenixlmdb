@@ -53,6 +53,9 @@ public sealed class RaftLog : IDisposable
     private RaftHardState? _hardState;
     private bool _disposed;
 
+    /// <summary>Opens the log in <paramref name="directory"/>, creating it if needed, and recovers from a torn tail left by a crash.</summary>
+    /// <param name="directory">Directory holding <c>log.dat</c> and <c>state.dat</c>.</param>
+    /// <exception cref="InvalidDataException">The files are corrupted before their tail, or entries are not contiguous.</exception>
     public RaftLog(string directory)
     {
         ArgumentException.ThrowIfNullOrEmpty(directory);
@@ -109,6 +112,7 @@ public sealed class RaftLog : IDisposable
         }
     }
 
+    /// <summary>The index of the last entry, or the last compacted index (0 for a new log) when the log holds no entries.</summary>
     public long LastIndex
     {
         get
@@ -118,6 +122,7 @@ public sealed class RaftLog : IDisposable
         }
     }
 
+    /// <summary>The term of the last entry, or of the last compacted index (0 for a new log) when the log holds no entries.</summary>
     public long LastTerm
     {
         get
@@ -140,6 +145,9 @@ public sealed class RaftLog : IDisposable
         }
     }
 
+    /// <summary>Appends one entry and fsyncs before returning; see <see cref="AppendRange"/> for the rules.</summary>
+    /// <param name="entry">Entry whose index must be <c>LastIndex + 1</c> and whose term must not be lower than the previous term.</param>
+    /// <exception cref="ArgumentException">The index or term is invalid.</exception>
     public void Append(RaftLogEntry entry) => AppendRange([entry]);
 
     /// <summary>Appends contiguous entries with a single fsync. All or nothing.</summary>
@@ -184,6 +192,8 @@ public sealed class RaftLog : IDisposable
         }
     }
 
+    /// <summary>Returns the entry at <paramref name="index"/>, or null if it is compacted or beyond <see cref="LastIndex"/>.</summary>
+    /// <param name="index">1-based entry index.</param>
     public RaftLogEntry? GetEntry(long index)
     {
         lock (_gate)
@@ -193,6 +203,9 @@ public sealed class RaftLog : IDisposable
         }
     }
 
+    /// <summary>Returns up to <paramref name="maxCount"/> consecutive entries starting at <paramref name="startIndex"/> (raised to <see cref="FirstIndex"/> if lower); empty if none.</summary>
+    /// <param name="startIndex">1-based index of the first entry to return.</param>
+    /// <param name="maxCount">Maximum number of entries to return.</param>
     public IReadOnlyList<RaftLogEntry> GetEntriesFrom(long startIndex, int maxCount)
     {
         lock (_gate)
@@ -293,6 +306,7 @@ public sealed class RaftLog : IDisposable
         }
     }
 
+    /// <summary>Returns the last state written by <see cref="PersistState"/> (or recovered on open), or null if none was ever persisted.</summary>
     public RaftHardState? LoadState()
     {
         lock (_gate)
@@ -302,6 +316,7 @@ public sealed class RaftLog : IDisposable
         }
     }
 
+    /// <summary>Closes both files. Everything acknowledged earlier was already fsynced. Safe to call more than once.</summary>
     public void Dispose()
     {
         lock (_gate)

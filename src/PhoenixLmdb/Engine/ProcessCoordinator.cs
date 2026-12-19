@@ -6,10 +6,16 @@ namespace PhoenixLmdb.Engine;
 /// <summary>Thrown when another process (or another engine in this process) already holds the database.</summary>
 public sealed class KvDatabaseInUseException : IOException
 {
+    /// <summary>Creates the exception with a default message.</summary>
     public KvDatabaseInUseException() { }
 
+    /// <summary>Creates the exception with a message.</summary>
+    /// <param name="message">What went wrong.</param>
     public KvDatabaseInUseException(string message) : base(message) { }
 
+    /// <summary>Creates the exception with a message and the exception that caused it.</summary>
+    /// <param name="message">What went wrong.</param>
+    /// <param name="innerException">The underlying exception.</param>
     public KvDatabaseInUseException(string message, Exception innerException) : base(message, innerException) { }
 }
 

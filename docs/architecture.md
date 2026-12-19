@@ -36,8 +36,8 @@ PhoenixmlDb. It targets `net10.0` (and `net11.0` when an 11.x SDK is installed) 
   page-file types are internal: the public surface is the contract and the engine.
 - **Page file.** `FilePageStore` reads and writes pages with positional I/O (no memory mapping), verifies each page's
   checksum on read, caches pages in memory, and flushes with the strongest per-platform primitive. `MemoryPageStore` is a
-  volatile stand-in used by tests and `OpenInMemory`. A custom `IPageFile` can be passed to the `ManagedKvEngine`
-  constructor, which is how the crash tests inject failures.
+  volatile stand-in used by tests and `OpenInMemory`. The crash tests inject failures by passing a custom `IPageFile` to an
+  internal `ManagedKvEngine` constructor.
 
 ## Key decisions
 

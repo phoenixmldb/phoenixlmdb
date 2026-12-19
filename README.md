@@ -117,6 +117,13 @@ an `fsync` fallback on file systems that reject it). That is one reason the proj
 slower than Linux, but a committed transaction survives power loss. This is verified from the runtime source, not by
 a test on a Mac.
 
+On Windows this was tested with real power cuts (forced shutdowns on an NVMe Surface, with every acknowledged commit
+recorded on a second machine). The normal path (`FlushFileBuffers` after the data pages and after the meta page) lost
+nothing in 8 cuts. A faster variant that wrote the meta page through a `FILE_FLAG_WRITE_THROUGH` handle instead of the
+second flush lost an acknowledged commit on its second cut, so the write-through flag is not relied on. A control run
+with flushing disabled corrupted the database on its first cut, which shows the test reaches the drive. It is a small
+sample on one drive, not proof.
+
 ## ARM and Android
 
 Nothing in the engine depends on the CPU architecture, so ARM64 and 32-bit ARM need no special handling:

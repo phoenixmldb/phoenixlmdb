@@ -61,7 +61,9 @@ On open each file is scanned record by record:
 written to `log.dat.tmp` behind a base record, flushed, then renamed over `log.dat`, so a crash leaves either the old log or
 the new one. A leftover `.tmp` file is deleted on open.
 
-The adapter does not call `CompactThrough` yet; wiring it to snapshots is outstanding work.
+Nothing calls `CompactThrough` yet. It needs a host that takes snapshots and can send one to a follower that has fallen
+behind the compacted prefix; PhoenixmlDb's `IRaftLog` has no compaction member and its nodes do not receive snapshots
+(endpointsystems/phoenixml#91), so the log there still grows without bound.
 
 ## Known limitation
 

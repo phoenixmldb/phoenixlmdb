@@ -1,7 +1,7 @@
 namespace PhoenixLmdb.Tree;
 
 /// <summary>Random access to fixed-size pages. Returned memory must stay valid and unmodified for the caller's use.</summary>
-public interface IPageReader
+internal interface IPageReader
 {
     /// <summary>Size of every page in bytes.</summary>
     int PageSize { get; }
@@ -12,7 +12,7 @@ public interface IPageReader
 }
 
 /// <summary>A page store that can also allocate and write pages.</summary>
-public interface IPageWriter : IPageReader
+internal interface IPageWriter : IPageReader
 {
     /// <summary>Reserves the next page number past the current end and returns it.</summary>
     long Allocate();
@@ -24,7 +24,7 @@ public interface IPageWriter : IPageReader
 }
 
 /// <summary>Location and shape of one tree. <see cref="Root"/> is -1 when the tree is empty.</summary>
-public readonly record struct TreeInfo(long Root, int Height, long Count, bool Duplicates)
+internal readonly record struct TreeInfo(long Root, int Height, long Count, bool Duplicates)
 {
     /// <summary>Returns the description of a tree with no entries.</summary>
     /// <param name="duplicates">Whether the tree allows duplicate values per key.</param>

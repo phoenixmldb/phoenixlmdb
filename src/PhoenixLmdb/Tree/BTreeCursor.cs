@@ -6,7 +6,7 @@ namespace PhoenixLmdb.Tree;
 /// Read-only cursor with the same positioning rules as <see cref="IKvCursor"/>. Not thread-safe;
 /// <see cref="Key"/> and <see cref="Value"/> are valid until the next move.
 /// </summary>
-public sealed class BTreeCursor
+internal sealed class BTreeCursor
 {
     private struct Frame
     {

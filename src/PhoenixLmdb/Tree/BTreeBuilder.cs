@@ -6,7 +6,7 @@ namespace PhoenixLmdb.Tree;
 /// Builds an immutable B+tree bottom-up from entries already sorted by key (and by value, for
 /// duplicate trees). Used for bulk loads and compaction; the incremental writer shares its page format.
 /// </summary>
-public static class BTreeBuilder
+internal static class BTreeBuilder
 {
     private readonly record struct Node(byte[] MinKey, byte[] MinValue, long Page);
 

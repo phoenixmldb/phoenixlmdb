@@ -1,7 +1,7 @@
 namespace PhoenixLmdb.Tree;
 
 /// <summary>In-memory page store, used by tests and for building throwaway trees. Thread-safe.</summary>
-public sealed class MemoryPageStore(int pageSize = 4096) : IPageWriter, IPageFile
+internal sealed class MemoryPageStore(int pageSize = 4096) : IPageWriter, IPageFile
 {
     private readonly Lock _gate = new();
     private readonly List<byte[]> _pages = [];

@@ -6,7 +6,7 @@ namespace PhoenixLmdb.Tree;
 /// guaranteed to survive a crash after <see cref="Flush"/> returns, and until then each page may
 /// be lost or torn independently.
 /// </summary>
-public interface IPageFile : IPageReader, IDisposable
+internal interface IPageFile : IPageReader, IDisposable
 {
     /// <summary>Number of pages in the file.</summary>
     long PageCount { get; }
@@ -45,7 +45,7 @@ public interface IPageFile : IPageReader, IDisposable
 }
 
 /// <summary>A page file that another process may be changing, so it must be re-examined before each snapshot.</summary>
-public interface IRefreshablePageFile : IPageFile
+internal interface IRefreshablePageFile : IPageFile
 {
     /// <summary>Re-reads the file length.</summary>
     void Refresh();

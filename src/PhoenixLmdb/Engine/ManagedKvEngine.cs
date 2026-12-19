@@ -33,7 +33,7 @@ public sealed partial class ManagedKvEngine : IKvEngine
     private (long Txn, long Min) _cacheEpoch = (-1, -1);
 
     /// <summary>Opens or creates an engine over a page file. The engine owns and disposes the file.</summary>
-    public ManagedKvEngine(IPageFile file)
+    internal ManagedKvEngine(IPageFile file)
         : this(file, coordinator: null, readOnly: false)
     {
     }

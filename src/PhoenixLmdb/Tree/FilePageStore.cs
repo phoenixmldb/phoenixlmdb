@@ -9,7 +9,7 @@ namespace PhoenixLmdb.Tree;
 /// Every page is checksum-verified when it is read from disk. Pages are not memory-mapped, so an
 /// I/O error surfaces as an exception instead of crashing the process.
 /// </summary>
-public sealed partial class FilePageStore : IPageWriter, IPageFile, IRefreshablePageFile
+internal sealed partial class FilePageStore : IPageWriter, IPageFile, IRefreshablePageFile
 {
     private readonly SafeFileHandle _handle;
     private readonly int _capacity;

@@ -32,7 +32,8 @@ PhoenixmlDb. It targets `net10.0` (and `net11.0` when an 11.x SDK is installed) 
   [Commit protocol](commit-protocol.md).
 - **Tree.** Immutable pages, edited by copy. `BTreeWriter` rewrites the path from a leaf to the root, splitting full pages
   and merging sparse ones. `PageEdit` does the cell-level work directly on page bytes to avoid re-encoding whole pages.
-  `BTreeReader`/`BTreeCursor` read through any `IPageReader`; point lookups have an allocation-free fast path.
+  `BTreeReader`/`BTreeCursor` read through any `IPageReader`; point lookups have an allocation-free fast path. The tree and
+  page-file types are internal: the public surface is the contract and the engine.
 - **Page file.** `FilePageStore` reads and writes pages with positional I/O (no memory mapping), verifies each page's
   checksum on read, caches pages in memory, and flushes with the strongest per-platform primitive. `MemoryPageStore` is a
   volatile stand-in used by tests and `OpenInMemory`. A custom `IPageFile` can be passed to the `ManagedKvEngine`

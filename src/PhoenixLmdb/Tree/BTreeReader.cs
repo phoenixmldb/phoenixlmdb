@@ -1,7 +1,7 @@
 namespace PhoenixLmdb.Tree;
 
 /// <summary>Read-only view of one B+tree in a page store. Safe to share across threads when the pages are immutable.</summary>
-public sealed class BTreeReader(IPageReader pages, TreeInfo info)
+internal sealed class BTreeReader(IPageReader pages, TreeInfo info)
 {
     /// <summary>The page source the tree is read from.</summary>
     public IPageReader Pages { get; } = pages;

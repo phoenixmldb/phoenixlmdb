@@ -65,6 +65,15 @@ The publish produces no trim or AOT warnings (about 2 MB binary). Verified on li
 - Empty values are rejected in duplicate databases (`MDB_BAD_VALSIZE`).
 - `NoOverwrite` in a duplicate database fails when the key exists, regardless of value.
 
+## Durability by platform
+
+Every commit flushes the data pages, then the meta page, with the platform's strongest flush: `fdatasync` on Linux,
+`FlushFileBuffers` on Windows, and `fcntl(F_FULLFSYNC)` on macOS. macOS is the one to know about: plain `fsync` there
+only reaches the drive's cache, and the runtime switched `RandomAccess.FlushToDisk` to `F_FULLFSYNC` in .NET 10 (with
+an `fsync` fallback on file systems that reject it). That is one reason the project targets .NET 10 or later. It is
+slower than Linux, but a committed transaction survives power loss. This is verified from the runtime source, not by
+a test on a Mac.
+
 ## Cross-process access
 
 One writer process plus any number of read-only reader processes (`ManagedKvEngine.OpenReadOnly`).

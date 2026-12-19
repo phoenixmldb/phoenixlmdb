@@ -232,6 +232,8 @@ public sealed partial class FilePageStore : IPageWriter, IPageFile, IRefreshable
             return;
         }
 
+        // Elsewhere the runtime's flush is used. On macOS since .NET 10 that is fcntl(F_FULLFSYNC), which, unlike
+        // plain fsync, makes the drive flush its own cache; Windows uses FlushFileBuffers.
         RandomAccess.FlushToDisk(_handle);
     }
 

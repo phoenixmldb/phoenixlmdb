@@ -37,8 +37,48 @@ One row per mode: milliseconds per commit for commits of 1, 100 and 5000 puts, a
 - The drive type (HDD, SATA SSD or NVMe), whether the write cache is on (Device Manager > Disk > Policies) and the Windows version.
 - Run it twice: the first run may include antivirus scans of new files.
 
+## Power-loss test (the one that matters)
+
+The recovery column above only kills the process. To test real power loss you need a second machine that records every commit
+the writer acknowledged, and a forced shutdown of the test machine while it is writing. On a laptop or tablet that can't be
+unplugged, a forced shutdown is the closest equivalent: hold the power button until the screen goes dark (about 20 to 30
+seconds on a Surface). That cuts power without giving Windows any chance to flush.
+
+**Receiver (any other machine on the network, e.g. the Linux box; keep it running for the whole test):**
+
+```sh
+dotnet run -c Release --project benchmarks/PhoenixLmdb.WinIoBench -- serve 5599 acks.txt
+```
+
+Make sure the receiver's firewall allows TCP port 5599 and note its IP address.
+
+**Test machine, per mode.** Run the same command, then force a shutdown while it is printing commit counts, then boot and run
+the same command again. Each run first verifies the previous run (PASS, or FAIL with the reason), then keeps writing:
+
+```powershell
+$env:PHOENIXLMDB_IO = "writethrough-meta"      # the mode under test; must match the mode argument
+dotnet run -c Release --project benchmarks/PhoenixLmdb.WinIoBench -- cycle writethrough-meta C:\plmdb-power\wtm <receiver-ip>:5599 --fresh   # first run only
+dotnet run -c Release --project benchmarks/PhoenixLmdb.WinIoBench -- cycle writethrough-meta C:\plmdb-power\wtm <receiver-ip>:5599          # every later run
+```
+
+Results accumulate in `powertest-results.txt` (in the folder you ran from) with a running tally per mode.
+
+**Order and counts**
+1. `nosync` (positive control, about 5 cycles): flushes are disabled, so it **must** report FAIL. If it passes, the forced
+   shutdown is not reaching the drive's cache and the test proves nothing; stop and tell me.
+2. `flush` (today's behaviour): about 20 cycles. This is the baseline and should always PASS.
+3. `writethrough-meta`: about 20 cycles.
+4. `writethrough` (optional, only if you want to know): about 20 cycles.
+
+Vary the time between starting a run and cutting power (a second to a minute). Cut power while the counter is moving, not while
+it is idle. Leave Windows' "Enable write caching on the device" ticked (the default) and do **not** tick "Turn off Windows
+write-cache buffer flushing". Between modes use a different directory. Hand me `powertest-results.txt` when done.
+
+A mode that passes about 20 cycles is evidence, not proof: a drive may lose its cache only under particular conditions. A
+single FAIL in any mode other than `nosync` rules that mode out.
+
 ## Limits of this test
 
 The recovery check kills the writer process, which proves nothing about power loss: killed-process writes still reach the OS
-cache. A power-loss test (pulling the plug or resetting a VM mid-run) is the only way to check that a mode is durable on
-the device itself. Do not enable a write-through mode in production on the strength of these numbers alone.
+cache. The forced-shutdown test above is much stronger but still only samples a handful of power cuts on one drive. Do not
+enable a write-through mode in production on the strength of these numbers alone.

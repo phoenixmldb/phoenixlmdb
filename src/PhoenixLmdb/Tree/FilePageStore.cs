@@ -267,6 +267,8 @@ public sealed partial class FilePageStore : IPageWriter, IPageFile, IRefreshable
     /// </summary>
     public void Flush()
     {
+        if (DurabilityExperiment.Current == DurabilityExperiment.Mode.NoSync)
+            return;
         if (_writeThroughData && DurabilityExperiment.Current is DurabilityExperiment.Mode.WriteThrough or DurabilityExperiment.Mode.Overlapped)
             return;
         if (_skipNextFlush)

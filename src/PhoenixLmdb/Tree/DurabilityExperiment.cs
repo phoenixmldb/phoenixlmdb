@@ -22,10 +22,14 @@ internal static class DurabilityExperiment
 
         /// <summary>Write-through data handle opened for asynchronous I/O; a commit's pages are written in parallel (as LMDB does on Windows) and flushes are skipped.</summary>
         Overlapped,
+
+        /// <summary>No flushes at all. A positive control for the power-loss test: it must lose acknowledged commits.</summary>
+        NoSync,
     }
 
     internal static Mode Current { get; } = Environment.GetEnvironmentVariable("PHOENIXLMDB_IO")?.ToLowerInvariant() switch
     {
+        "nosync" => Mode.NoSync,
         "writethrough" => Mode.WriteThrough,
         "writethrough+flush" => Mode.WriteThroughFlush,
         "writethrough-meta" => Mode.WriteThroughMeta,

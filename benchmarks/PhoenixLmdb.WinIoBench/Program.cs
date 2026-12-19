@@ -2,14 +2,16 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Reflection;
 using PhoenixLmdb;
-using PhoenixLmdb.Conformance.Engines;
 using PhoenixLmdb.Engine;
+using static Shared;
 
 // Measures commit cost under the durability strategies selected by PHOENIXLMDB_IO, plus LightningDB for reference,
 // and checks that acknowledged commits survive a hard process kill.
 //   (no arguments)             run everything and print a results table
 //   measure <mode> <dir>       child: timing workload for one mode
 //   crashwriter <mode> <dir>   child: commits forever, printing each acknowledged number
+//   serve <port> [file]        power-loss test receiver: records acknowledged commits sent by `cycle`
+//   cycle <mode> <dir> <host:port> [--fresh]   power-loss test: verify the previous run, then keep committing
 string[] modes = ["flush", "writethrough", "writethrough+flush", "writethrough-meta", "overlapped", "lightning"];
 
 if (args.Length == 0)
@@ -19,32 +21,15 @@ return args[0] switch
 {
     "measure" => Measure(args[1], args[2]),
     "crashwriter" => CrashWriter(args[1], args[2]),
+    "serve" => await PowerTest.Serve(int.Parse(args[1], CultureInfo.InvariantCulture), args.Length > 2 ? args[2] : "acks.txt"),
+    "cycle" => await PowerTest.Cycle(args[1], args[2], args[3], args.Contains("--fresh")),
     _ => Usage(),
 };
 
 static int Usage()
 {
-    Console.Error.WriteLine("usage: WinIoBench [measure|crashwriter <mode> <dir>]");
+    Console.Error.WriteLine("usage: WinIoBench [measure|crashwriter <mode> <dir> | serve <port> [file] | cycle <mode> <dir> <host:port> [--fresh]]");
     return 2;
-}
-
-static IKvEngine Open(string mode, string dir) => mode == "lightning"
-    ? new LightningKvEngine(dir, noSync: false, mapSize: 1L * 1024 * 1024 * 1024)
-    : ManagedKvEngine.Open(Path.Combine(dir, "data.plmdb"));
-
-static byte[] Key(long i)
-{
-    var key = new byte[16];
-    System.Buffers.Binary.BinaryPrimitives.WriteInt64BigEndian(key, (long)((ulong)i * 0x9E3779B97F4A7C15UL >> 1));
-    System.Buffers.Binary.BinaryPrimitives.WriteInt64BigEndian(key.AsSpan(8), i);
-    return key;
-}
-
-static byte[] Value(long i)
-{
-    var value = new byte[100];
-    new Random((int)i).NextBytes(value);
-    return value;
 }
 
 static double TimePerCommit(IKvEngine engine, IKvDatabase db, ref long next, int commits, int putsPerCommit)

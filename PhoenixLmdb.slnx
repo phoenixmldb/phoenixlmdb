@@ -6,6 +6,7 @@
   </Folder>
   <Folder Name="/benchmarks/">
     <Project Path="benchmarks/PhoenixLmdb.Benchmarks/PhoenixLmdb.Benchmarks.csproj" />
+    <Project Path="benchmarks/PhoenixLmdb.WinIoBench/PhoenixLmdb.WinIoBench.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/PhoenixLmdb.Conformance/PhoenixLmdb.Conformance.csproj" />

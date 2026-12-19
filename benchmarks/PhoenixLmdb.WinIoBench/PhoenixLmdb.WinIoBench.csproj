@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <TargetFrameworks>net10.0</TargetFrameworks>
+    <RootNamespace>PhoenixLmdb.WinIoBench</RootNamespace>
+    <NoWarn>$(NoWarn);CA1303;CA2007;CA1031;CA1305;CA5394;CA1848</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/PhoenixLmdb/PhoenixLmdb.csproj" />
+    <Compile Include="../../tests/PhoenixLmdb.Conformance/Engines/Lightning*.cs" LinkBase="Engines" />
+    <PackageReference Include="LightningDB" />
+  </ItemGroup>
+
+</Project>

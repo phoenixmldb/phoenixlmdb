@@ -19,6 +19,10 @@ public sealed partial class FilePageStore : IPageWriter, IPageFile, IRefreshable
     private readonly int _slotMask;
     private readonly Queue<long> _clock = new();
     private readonly List<ReadOnlyMemory<byte>> _gather = [];
+    private readonly SafeFileHandle? _metaHandle;
+    private readonly bool _writeThroughData;
+    private readonly bool _overlapped;
+    private bool _skipNextFlush;
     private long _pageCount;
 
     /// <summary>Opens or creates the page file.</summary>
@@ -37,9 +41,17 @@ public sealed partial class FilePageStore : IPageWriter, IPageFile, IRefreshable
             slots <<= 1;
         _slots = new CachedPage?[slots];
         _slotMask = slots - 1;
+        var mode = readOnly ? DurabilityExperiment.Mode.Flush : DurabilityExperiment.Current;
+        _writeThroughData = mode is DurabilityExperiment.Mode.WriteThrough or DurabilityExperiment.Mode.WriteThroughFlush
+            or DurabilityExperiment.Mode.Overlapped;
+        _overlapped = mode == DurabilityExperiment.Mode.Overlapped;
         _handle = readOnly
             ? File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)
-            : File.OpenHandle(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.ReadWrite);
+            : File.OpenHandle(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.ReadWrite,
+                _overlapped ? FileOptions.WriteThrough | FileOptions.Asynchronous
+                : _writeThroughData ? FileOptions.WriteThrough : FileOptions.None);
+        if (mode == DurabilityExperiment.Mode.WriteThroughMeta)
+            _metaHandle = File.OpenHandle(path, FileMode.Open, FileAccess.Write, FileShare.ReadWrite, FileOptions.WriteThrough);
         var length = RandomAccess.GetLength(_handle);
         _pageCount = length / pageSize;
         if (length % pageSize != 0 && !readOnly)
@@ -79,7 +91,18 @@ public sealed partial class FilePageStore : IPageWriter, IPageFile, IRefreshable
         lock (_gate)
         {
             ArgumentOutOfRangeException.ThrowIfNegative(pageNumber);
-            RandomAccess.Write(_handle, page, pageNumber * PageSize);
+            if (_metaHandle is not null && pageNumber < 2)
+            {
+                // Meta pages are the commit point; the write-through handle makes this write durable on return.
+                RandomAccess.Write(_metaHandle, page, pageNumber * PageSize);
+                _skipNextFlush = true;
+            }
+            else
+            {
+                RandomAccess.Write(_handle, page, pageNumber * PageSize);
+                _skipNextFlush = false;
+            }
+
             _pageCount = Math.Max(_pageCount, pageNumber + 1);
             CacheRemove(pageNumber);
         }
@@ -96,6 +119,7 @@ public sealed partial class FilePageStore : IPageWriter, IPageFile, IRefreshable
         {
             ArgumentOutOfRangeException.ThrowIfNegative(firstPage);
             RandomAccess.Write(_handle, pages, firstPage * PageSize);
+            _skipNextFlush = false;
             var count = pages.Length / PageSize;
             _pageCount = Math.Max(_pageCount, firstPage + count);
 
@@ -145,7 +169,19 @@ public sealed partial class FilePageStore : IPageWriter, IPageFile, IRefreshable
             foreach (var page in pages)
                 _gather.Add(page);
 
-            RandomAccess.Write(_handle, _gather, firstPage * PageSize);
+            if (_overlapped)
+            {
+                var writes = new Task[pages.Count];
+                for (var i = 0; i < writes.Length; i++)
+                    writes[i] = RandomAccess.WriteAsync(_handle, pages[i], (firstPage + i) * PageSize).AsTask();
+                Task.WaitAll(writes);
+            }
+            else
+            {
+                RandomAccess.Write(_handle, _gather, firstPage * PageSize);
+            }
+
+            _skipNextFlush = false;
             _gather.Clear();
             _pageCount = Math.Max(_pageCount, firstPage + pages.Count);
 
@@ -231,6 +267,14 @@ public sealed partial class FilePageStore : IPageWriter, IPageFile, IRefreshable
     /// </summary>
     public void Flush()
     {
+        if (_writeThroughData && DurabilityExperiment.Current is DurabilityExperiment.Mode.WriteThrough or DurabilityExperiment.Mode.Overlapped)
+            return;
+        if (_skipNextFlush)
+        {
+            _skipNextFlush = false;
+            return;
+        }
+
         if (OperatingSystem.IsLinux())
         {
             var added = false;
@@ -262,7 +306,11 @@ public sealed partial class FilePageStore : IPageWriter, IPageFile, IRefreshable
     private static partial int FDataSync(int fd);
 
     /// <summary>Closes the file handle without flushing.</summary>
-    public void Dispose() => _handle.Dispose();
+    public void Dispose()
+    {
+        _metaHandle?.Dispose();
+        _handle.Dispose();
+    }
 
     private byte[] ReadFromDisk(long pageNumber)
     {

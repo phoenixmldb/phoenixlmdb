@@ -4,6 +4,7 @@
     <RootNamespace>PhoenixLmdb.Raft</RootNamespace>
     <Description>Durable, managed Raft log and persistent-state store.</Description>
     <IsAotCompatible>true</IsAotCompatible>
+    <PackageTags>$(PackageTags);raft;raft-log;wal;durable</PackageTags>
   </PropertyGroup>
 
   <ItemGroup>

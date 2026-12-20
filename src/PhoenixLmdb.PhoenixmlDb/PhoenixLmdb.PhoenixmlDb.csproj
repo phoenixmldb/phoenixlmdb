@@ -4,6 +4,7 @@
     <RootNamespace>PhoenixLmdb.PhoenixmlDb</RootNamespace>
     <Description>PhoenixmlDb IStorageEngine implementation over the managed PhoenixLmdb engine.</Description>
     <IsAotCompatible>true</IsAotCompatible>
+    <PackageTags>$(PackageTags);istorageengine;xml-database</PackageTags>
   </PropertyGroup>
 
   <ItemGroup>

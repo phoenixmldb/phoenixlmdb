@@ -6,4 +6,23 @@
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <NoWarn>$(NoWarn.Replace('CS1591', ''))</NoWarn>
   </PropertyGroup>
+
+  <!-- Package identity and metadata shared by the three shipped libraries. -->
+  <PropertyGroup>
+    <Version>0.1.0-preview.1</Version>
+    <PackageProjectUrl>https://github.com/phoenixmldb/phoenixlmdb</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/phoenixmldb/phoenixlmdb</RepositoryUrl>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageReleaseNotes>See https://github.com/phoenixmldb/phoenixlmdb/blob/main/CHANGELOG.md</PackageReleaseNotes>
+    <PackageTags>lmdb;key-value;storage-engine;mvcc;nativeaot;raft;phoenixmldb</PackageTags>
+    <PublishRepositoryUrl>true</PublishRepositoryUrl>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(GITHUB_ACTIONS)' == 'true'">
+    <ContinuousIntegrationBuild>true</ContinuousIntegrationBuild>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="$(MSBuildThisFileDirectory)../README.md" Pack="true" PackagePath="/" Visible="false" />
+  </ItemGroup>
 </Project>

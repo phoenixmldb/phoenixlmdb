@@ -21,3 +21,17 @@ Add a `Signed-off-by: Your Name <you@example.com>` line to each commit (`git com
 
 Open an issue for anything beyond a small fix so the approach can be agreed first. Changes to the storage format or
 the commit protocol need a test that crashes at every write and flush (see `CrashRecoveryTests`).
+
+## Releasing
+
+Packages are built by hand, never from a pull request, and only after the manual `ci` workflow has passed on the commit
+being released (Linux, Windows and macOS).
+
+1. Set `<Version>` in `src/Directory.Build.props` and move the `[Unreleased]` entries of `CHANGELOG.md` under that
+   version. A change to the on-disk format is listed there.
+2. Pack with the target pinned, so that a newer SDK on the machine cannot add a target the release was not tested on:
+   `dotnet pack PhoenixLmdb.slnx -c Release -p:TargetFrameworks=net10.0 -o artifacts`
+3. Inspect `artifacts/*.nupkg` (target folders, dependencies, license, readme), then tag the commit `v<version>` and
+   push the packages.
+
+Pre-release versions (`-preview.N`) are published until the adapter has run as the storage engine of a PhoenixmlDb host.

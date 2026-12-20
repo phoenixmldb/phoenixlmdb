@@ -1,0 +1,45 @@
+# Changelog
+
+All notable changes are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/), and versions
+follow [Semantic Versioning](https://semver.org/). Until 1.0, the public API and the on-disk format can change between
+minor versions; a change of the on-disk format is always listed here.
+
+## [Unreleased]
+
+## [0.1.0-preview.1]
+
+First preview. Three packages: `PhoenixLmdb` (the engine), `PhoenixLmdb.PhoenixmlDb` (the PhoenixmlDb `IStorageEngine`
+adapter) and `PhoenixLmdb.Raft` (a durable Raft log).
+
+### Engine (`PhoenixLmdb`)
+
+- Managed, ordered MVCC key-value store: one writer, snapshot readers across threads and processes, copy-on-write
+  B+tree, atomic meta pages, two flushes per commit.
+- Cross-process readers (sidecar writer lock, reader slot table, read-only open); up to 128 reader processes.
+- Space reclamation: sparse pages are merged on delete, and free tail pages are trimmed.
+- NativeAOT compatible. Tested in CI on Linux (x64), Windows (x64) and macOS (Apple silicon).
+- Tested against LMDB with a differential fuzzer, crash-injection tests, and cross-process stress tests. Power-loss
+  tested on Linux and Windows; macOS relies on .NET 10's `F_FULLFSYNC` and has not been power-loss tested.
+- Data file extension `.plmdb`.
+- The tree and page-file types are internal.
+
+### Raft log (`PhoenixLmdb.Raft`)
+
+- CRC-framed append-only files, fsync before return, torn-tail recovery, and atomic prefix compaction (`CompactThrough`).
+- Nothing in this repository calls `CompactThrough` yet; see `docs/raft-log.md`.
+
+### Adapter (`PhoenixLmdb.PhoenixmlDb`)
+
+- `IStorageEngine` implementation over the engine, with engine statistics, a consistent file copy, and read-only open.
+- Targets `PhoenixmlDb.Core` 2.9.0.
+
+### Known gaps
+
+- Performance against LMDB (Linux NVMe, 100k entries, both fully durable): puts and overwrites take 1.3-1.4x as long,
+  mostly JIT warm-up in a fresh process (the README lists the runtime settings that remove it); point gets and scans take
+  1.2-1.3x; durable single-put commits are at parity (device-bound); duplicate-database scans are faster (0.8x).
+  Full table in the README.
+- The adapter has not yet been run as the storage engine of a PhoenixmlDb host.
+
+[Unreleased]: https://github.com/phoenixmldb/phoenixlmdb/compare/v0.1.0-preview.1...HEAD
+[0.1.0-preview.1]: https://github.com/phoenixmldb/phoenixlmdb/releases/tag/v0.1.0-preview.1

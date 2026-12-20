@@ -298,6 +298,71 @@ public abstract class KvEngineConformanceTests : IDisposable
     }
 
     [Fact]
+    public void Cursor_delete_then_next_continues_with_the_following_entry()
+    {
+        var db = Plain();
+        Write(db, ("a", "1"), ("b", "2"), ("c", "3"), ("d", "4"), ("e", "5"));
+
+        using (var tx = Engine.BeginTransaction(KvTransactionMode.Write))
+        {
+            using (var cursor = tx.CreateCursor(db))
+            {
+                // Truncating a tail: delete from "c" onwards.
+                Assert.True(cursor.SetRange(B("c")));
+                do
+                {
+                    Assert.True(cursor.Delete());
+                }
+                while (cursor.MoveNext());
+            }
+
+            tx.Commit();
+        }
+
+        Assert.Equal("1", Read(db, "a"));
+        Assert.Equal("2", Read(db, "b"));
+        Assert.Null(Read(db, "c"));
+        Assert.Null(Read(db, "d"));
+        Assert.Null(Read(db, "e"));
+    }
+
+    [Fact]
+    public void Cursor_delete_then_previous_steps_back_from_where_the_entry_stood()
+    {
+        var db = Plain();
+        Write(db, ("a", "1"), ("b", "2"), ("c", "3"));
+
+        using var tx = Engine.BeginTransaction(KvTransactionMode.Write);
+        using var cursor = tx.CreateCursor(db);
+        Assert.True(cursor.SetKey(B("b")));
+        Assert.True(cursor.Delete());
+        Assert.True(cursor.MovePrevious());
+        Assert.Equal("a", S(cursor.Key));
+    }
+
+    [Fact]
+    public void Cursor_delete_then_next_in_a_duplicate_database_skips_to_the_following_pair()
+    {
+        var db = Dups();
+        using (var tx = Engine.BeginTransaction(KvTransactionMode.Write))
+        {
+            foreach (var (k, v) in new[] { ("a", "1"), ("k", "1"), ("k", "2"), ("k", "3"), ("z", "9") })
+                tx.Put(db, B(k), B(v));
+            tx.Commit();
+        }
+
+        using var write = Engine.BeginTransaction(KvTransactionMode.Write);
+        using var cursor = write.CreateCursor(db);
+        Assert.True(cursor.SetKey(B("k")));
+        Assert.True(cursor.MoveNextDuplicate());
+        Assert.Equal("2", S(cursor.Value));
+        Assert.True(cursor.Delete());
+        Assert.True(cursor.MoveNext());
+        Assert.Equal("k", S(cursor.Key));
+        Assert.Equal("3", S(cursor.Value));
+    }
+
+    [Fact]
     public void Cursor_cannot_delete_in_a_read_transaction()
     {
         var db = Plain();

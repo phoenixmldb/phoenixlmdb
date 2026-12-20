@@ -4,6 +4,9 @@ internal sealed class ModelCursor(ModelTransaction transaction, ModelTable table
 {
     private int _position = -1;
 
+    // Where Delete removed an entry, so that MoveNext and MovePrevious continue from there as LMDB's do.
+    private int _deletedAt = -1;
+
     public bool IsPositioned => _position >= 0;
 
     public ReadOnlySpan<byte> Key
@@ -55,6 +58,12 @@ internal sealed class ModelCursor(ModelTransaction transaction, ModelTable table
     public bool MoveNext()
     {
         transaction.EnsureActive();
+        if (_deletedAt >= 0)
+        {
+            var at = _deletedAt;
+            return MoveTo(at < table.Entries.Count ? at : -1);
+        }
+
         if (!IsPositioned)
             return MoveFirst();
         return MoveTo(_position + 1 < table.Entries.Count ? _position + 1 : -1);
@@ -63,6 +72,9 @@ internal sealed class ModelCursor(ModelTransaction transaction, ModelTable table
     public bool MovePrevious()
     {
         transaction.EnsureActive();
+        if (_deletedAt >= 0)
+            return MoveTo(_deletedAt - 1);
+
         if (!IsPositioned)
             return MoveLast();
         return MoveTo(_position - 1);
@@ -87,6 +99,7 @@ internal sealed class ModelCursor(ModelTransaction transaction, ModelTable table
         transaction.EnsureWritable();
         EnsurePositioned();
         table.Entries.RemoveAt(_position);
+        _deletedAt = _position;
         _position = -1;
         return true;
     }
@@ -97,6 +110,7 @@ internal sealed class ModelCursor(ModelTransaction transaction, ModelTable table
 
     private bool MoveTo(int index)
     {
+        _deletedAt = -1;
         _position = index >= 0 ? index : -1;
         return IsPositioned;
     }

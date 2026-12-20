@@ -51,7 +51,9 @@ public interface IKvCursor : IDisposable
 
     /// <summary>
     /// Deletes the current entry (one key/value pair in a duplicate database) and leaves the
-    /// cursor unpositioned. Throws <see cref="InvalidOperationException"/> when unpositioned.
+    /// cursor unpositioned. <see cref="MoveNext"/> and <see cref="MovePrevious"/> then continue from where the entry stood, as LMDB's
+    /// do, so a loop of <c>Delete</c> and <c>MoveNext</c> removes a run of entries; any other move forgets it. Throws
+    /// <see cref="InvalidOperationException"/> when unpositioned.
     /// </summary>
     bool Delete();
 }

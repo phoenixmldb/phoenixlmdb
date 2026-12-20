@@ -7,6 +7,7 @@ internal sealed class LightningKvCursor(LightningKvTransaction transaction, Ligh
     private MDBValue _key;
     private MDBValue _value;
     private bool _positioned;
+    private bool _deleted;
     private bool _disposed;
 
     public bool IsPositioned => _positioned;
@@ -60,7 +61,7 @@ internal sealed class LightningKvCursor(LightningKvTransaction transaction, Ligh
     public bool MoveNext()
     {
         transaction.EnsureActive();
-        if (!_positioned)
+        if (!_positioned && !_deleted)
             return MoveFirst();
 
         var (rc, key, value) = cursor.Next();
@@ -70,7 +71,7 @@ internal sealed class LightningKvCursor(LightningKvTransaction transaction, Ligh
     public bool MovePrevious()
     {
         transaction.EnsureActive();
-        if (!_positioned)
+        if (!_positioned && !_deleted)
             return MoveLast();
 
         var (rc, key, value) = cursor.Previous();
@@ -102,6 +103,7 @@ internal sealed class LightningKvCursor(LightningKvTransaction transaction, Ligh
         EnsurePositioned();
         var rc = cursor.Delete();
         _positioned = false;
+        _deleted = true;
         if (rc != MDBResultCode.Success)
             rc.ThrowOnError();
         return true;
@@ -134,6 +136,7 @@ internal sealed class LightningKvCursor(LightningKvTransaction transaction, Ligh
         _key = key;
         _value = value;
         _positioned = true;
+        _deleted = false;
         return true;
     }
 
@@ -142,6 +145,7 @@ internal sealed class LightningKvCursor(LightningKvTransaction transaction, Ligh
         if (rc != MDBResultCode.NotFound)
             rc.ThrowOnError();
         _positioned = false;
+        _deleted = false;
         return false;
     }
 

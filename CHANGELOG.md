@@ -46,7 +46,10 @@ adapter) and `PhoenixLmdb.Raft` (a durable Raft log).
   mostly JIT warm-up in a fresh process (the README lists the runtime settings that remove it); point gets and scans take
   1.2-1.3x; durable single-put commits are at parity (device-bound); duplicate-database scans are faster (0.8x).
   Full table in the README.
-- The adapter has not yet been run as the storage engine of a PhoenixmlDb host.
+- The adapter has not yet been run as the storage engine of a PhoenixmlDb host. PhoenixmlDb's Raft log has run on it in a
+  throwaway branch: its 652 cluster tests pass, except 5 that read or write LMDB's file format directly. That run found
+  that a cursor's `Delete` followed by `MoveNext` restarted at the first entry (fixed before this release; the cursor now
+  continues from where the entry stood, as LMDB's does).
 
 [Unreleased]: https://github.com/phoenixmldb/phoenixlmdb/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/phoenixmldb/phoenixlmdb/releases/tag/v0.1.0

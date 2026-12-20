@@ -29,9 +29,12 @@ being released (Linux, Windows and macOS).
 
 1. Set `<Version>` in `src/Directory.Build.props` and move the `[Unreleased]` entries of `CHANGELOG.md` under that
    version. A change to the on-disk format is listed there.
-2. Pack with an 11.x SDK, which adds the `net11.0` target next to `net10.0` (an SDK 10 silently packs `net10.0` only):
-   `dotnet pack PhoenixLmdb.slnx -c Release -o artifacts`
-3. Inspect `artifacts/*.nupkg` (target folders, dependencies, license, readme), then tag the commit `v<version>` and
-   push the packages.
+2. Run the `release` workflow (Actions tab, or `gh workflow run release`). It builds on an 11.x SDK, which adds the
+   `net11.0` target next to `net10.0`, runs every test project on both, packs, and fails if a package lacks either target.
+   The packages are in the run's `packages` artifact; inspect them (target folders, dependencies, license, readme).
+3. Run it again with `publish` ticked. It pushes to nuget.org (secret `NUGET_API_KEY`; the `nuget` environment can require
+   an approval first) and creates the `v<version>` tag and GitHub release.
+
+To pack by hand, use an 11.x SDK: `dotnet pack PhoenixLmdb.slnx -c Release -o artifacts` (an SDK 10 silently packs `net10.0` only).
 
 Stay below 1.0 until the criteria listed under `[Unreleased]` in `CHANGELOG.md` are met.

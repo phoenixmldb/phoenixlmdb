@@ -61,9 +61,11 @@ On open each file is scanned record by record:
 written to `log.dat.tmp` behind a base record, flushed, then renamed over `log.dat`, so a crash leaves either the old log or
 the new one. A leftover `.tmp` file is deleted on open.
 
-Nothing calls `CompactThrough` yet. It needs a host that takes snapshots and can send one to a follower that has fallen
-behind the compacted prefix; PhoenixmlDb's `IRaftLog` has no compaction member and its nodes do not receive snapshots
-(endpointsystems/phoenixml#91), so the log there still grows without bound.
+Nothing in this repository calls `CompactThrough`. PhoenixmlDb's own Raft log now compacts and its nodes send and
+install snapshots (opt-in, `LogRetainEntries`; endpointsystems/phoenixml#351), but that log has its own
+`CompactThroughAsync` on `IRaftLog`. This log is not yet behind that interface, so using it from PhoenixmlDb needs the
+adapter (after endpointsystems/phoenixml#332) to map `CompactThroughAsync` onto `CompactThrough`, together with the
+term the interface passes and this log does not store.
 
 ## Known limitation
 

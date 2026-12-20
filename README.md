@@ -199,8 +199,8 @@ speed: with the settings under Tuning, a warmed bulk load of 100k random puts is
 What remains is inherent to the design: a sampling profile of warmed overwrites shows about 38% in the tree descent
 itself (cache misses on scattered page arrays), 18% in allocating the 4 KB copy-on-write pages, 13% in key comparison and
 10% in copying pages. Skipping the cell shuffle for same-size overwrites and larger GC budgets were both tried and made no
-measurable difference. Two larger changes could close part of the rest: recycling page buffers, and storing cells
-end-aligned so inserts move half as many bytes.
+measurable difference. Page buffers are already recycled between write transactions (`PagePool`); storing cells
+end-aligned, so inserts move half as many bytes, could close part of the rest.
 
 ### Tuning
 

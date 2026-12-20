@@ -4,6 +4,22 @@ A managed (C#, NativeAOT-friendly) ordered key-value storage engine intended to 
 behind PhoenixmlDb's storage layer. It is fully durable (two flushes per commit), crash-safe via copy-on-write and
 atomic meta pages, and checked against LMDB with a differential fuzzer.
 
+## Status: 0.1.0, early on purpose
+
+The engine is feature-complete for what PhoenixmlDb needs and is tested harder than most 0.x software: a differential
+fuzzer against LMDB, crash injection at every write and flush, cross-process stress tests, and physical power-loss tests
+on Linux and Windows. It is numbered 0.1 because of what has *not* happened yet, not because of what is missing:
+
+- **No production history.** The adapter has not yet run as the storage engine of a PhoenixmlDb host. Years of real
+  workloads are what justify a 1.0, and a test suite cannot stand in for them.
+- **The on-disk format is not frozen.** From 1.0 an existing file will always open; until then a format change is
+  listed in the [changelog](CHANGELOG.md) and may need an export and import.
+- **The API can still change** between minor versions while the first real users shape it.
+- **Performance is close to LMDB, not equal.** Reads and scans are 1.2-1.3x, and puts 1.3-1.4x, the time of LMDB.
+- **macOS has not been power-loss tested.** It is tested in CI, and relies on `F_FULLFSYNC`.
+
+Use it where you can export your data and report what you find. The 1.0 criteria are in the changelog.
+
 ## Quick start
 
 ```csharp
@@ -57,7 +73,7 @@ published. Contributions are welcome under the agreement in [CONTRIBUTING.md](CO
   observable behaviour; the on-disk format is our own. Existing LMDB data would need an export/import tool.
 - **Duplicates are (key, value) pairs** ordered by key and then value, for the secondary indexes that
   use `DUPSORT` today. Values in duplicate databases are 1..511 bytes.
-- **Targets:** `net10.0`, plus `net11.0` automatically when an 11.x SDK is installed. net11 (runtime 11.0.1) builds
+- **Targets:** `net10.0`, plus `net11.0` (packed with an 11.x SDK). net11 (runtime 11.0.1) builds
   warning-free and passes every test suite and the NativeAOT smoke test locally; CI still runs net10 only. .NET 8 and 9
   are out of support and not targeted.
 

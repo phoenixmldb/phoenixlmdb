@@ -6,9 +6,15 @@ minor versions; a change of the on-disk format is always listed here.
 
 ## [Unreleased]
 
-## [0.1.0-preview.1]
+### Criteria for 1.0
 
-First preview. Three packages: `PhoenixLmdb` (the engine), `PhoenixLmdb.PhoenixmlDb` (the PhoenixmlDb `IStorageEngine`
+- The adapter has run as the storage engine of a PhoenixmlDb host through a real soak.
+- The on-disk format and the public API have survived real use without a breaking change.
+- A compatibility test opens files written by every earlier release.
+
+## [0.1.0] - 2026-12-20
+
+First release. Three packages: `PhoenixLmdb` (the engine), `PhoenixLmdb.PhoenixmlDb` (the PhoenixmlDb `IStorageEngine`
 adapter) and `PhoenixLmdb.Raft` (a durable Raft log).
 
 ### Engine (`PhoenixLmdb`)
@@ -20,6 +26,7 @@ adapter) and `PhoenixLmdb.Raft` (a durable Raft log).
 - NativeAOT compatible. Tested in CI on Linux (x64), Windows (x64) and macOS (Apple silicon).
 - Tested against LMDB with a differential fuzzer, crash-injection tests, and cross-process stress tests. Power-loss
   tested on Linux and Windows; macOS relies on .NET 10's `F_FULLFSYNC` and has not been power-loss tested.
+- Targets `net10.0` and `net11.0`.
 - Data file extension `.plmdb`.
 - The tree and page-file types are internal.
 
@@ -41,5 +48,5 @@ adapter) and `PhoenixLmdb.Raft` (a durable Raft log).
   Full table in the README.
 - The adapter has not yet been run as the storage engine of a PhoenixmlDb host.
 
-[Unreleased]: https://github.com/phoenixmldb/phoenixlmdb/compare/v0.1.0-preview.1...HEAD
-[0.1.0-preview.1]: https://github.com/phoenixmldb/phoenixlmdb/releases/tag/v0.1.0-preview.1
+[Unreleased]: https://github.com/phoenixmldb/phoenixlmdb/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/phoenixmldb/phoenixlmdb/releases/tag/v0.1.0

@@ -29,9 +29,9 @@ being released (Linux, Windows and macOS).
 
 1. Set `<Version>` in `src/Directory.Build.props` and move the `[Unreleased]` entries of `CHANGELOG.md` under that
    version. A change to the on-disk format is listed there.
-2. Pack with the target pinned, so that a newer SDK on the machine cannot add a target the release was not tested on:
-   `dotnet pack PhoenixLmdb.slnx -c Release -p:TargetFrameworks=net10.0 -o artifacts`
+2. Pack with an 11.x SDK, which adds the `net11.0` target next to `net10.0` (an SDK 10 silently packs `net10.0` only):
+   `dotnet pack PhoenixLmdb.slnx -c Release -o artifacts`
 3. Inspect `artifacts/*.nupkg` (target folders, dependencies, license, readme), then tag the commit `v<version>` and
    push the packages.
 
-Pre-release versions (`-preview.N`) are published until the adapter has run as the storage engine of a PhoenixmlDb host.
+Stay below 1.0 until the criteria listed under `[Unreleased]` in `CHANGELOG.md` are met.

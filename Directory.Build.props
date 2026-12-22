@@ -20,7 +20,7 @@
     <Company>Endpoint Systems</Company>
     <Product>PhoenixLmdb</Product>
     <Copyright>Copyright © Endpoint Systems 2026</Copyright>
-    <PackageLicenseExpression>BUSL-1.1</PackageLicenseExpression>
+    <PackageLicenseFile>LICENSE</PackageLicenseFile>
     <RepositoryType>git</RepositoryType>
   </PropertyGroup>
 

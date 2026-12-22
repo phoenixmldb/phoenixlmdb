@@ -13,7 +13,7 @@ on Linux and Windows. It is numbered 0.1 because of what has *not* happened yet,
 - **No production history.** The adapter has not yet run as the storage engine of a PhoenixmlDb host. Years of real
   workloads are what justify a 1.0, and a test suite cannot stand in for them.
 - **The on-disk format is not frozen.** From 1.0 an existing file will always open; until then a format change is
-  listed in the [changelog](CHANGELOG.md) and may need an export and import.
+  listed in the [changelog](https://github.com/phoenixmldb/phoenixlmdb/blob/main/CHANGELOG.md) and may need an export and import.
 - **The API can still change** between minor versions while the first real users shape it.
 - **Performance is close to LMDB, not equal.** Reads and scans are 1.2-1.3x, and puts 1.3-1.4x, the time of LMDB.
 - **macOS has not been power-loss tested.** It is tested in CI, and relies on `F_FULLFSYNC`.
@@ -50,19 +50,19 @@ using (var tx = engine.BeginTransaction()) // read transaction: a stable snapsho
 
 ## Documentation
 
-- [Architecture](docs/architecture.md): layers, packages, key decisions, test suites
-- [File format](docs/file-format.md): on-disk format specification
-- [Commit protocol](docs/commit-protocol.md): commit, recovery, page reuse, cross-process readers, threading
-- [Raft log](docs/raft-log.md): record formats, durability and recovery of `RaftLog`
-- [Contributing](CONTRIBUTING.md)
+- [Architecture](https://github.com/phoenixmldb/phoenixlmdb/blob/main/docs/architecture.md): layers, packages, key decisions, test suites
+- [File format](https://github.com/phoenixmldb/phoenixlmdb/blob/main/docs/file-format.md): on-disk format specification
+- [Commit protocol](https://github.com/phoenixmldb/phoenixlmdb/blob/main/docs/commit-protocol.md): commit, recovery, page reuse, cross-process readers, threading
+- [Raft log](https://github.com/phoenixmldb/phoenixlmdb/blob/main/docs/raft-log.md): record formats, durability and recovery of `RaftLog`
+- [Contributing](https://github.com/phoenixmldb/phoenixlmdb/blob/main/CONTRIBUTING.md)
 
 ## License
 
-PhoenixLmdb is source-available under the [Business Source License 1.1](LICENSE), not an open-source license.
+PhoenixLmdb is source-available under the [Business Source License 1.1](https://github.com/phoenixmldb/phoenixlmdb/blob/main/LICENSE), not an open-source license.
 Non-production use is free. Production use is free for personal projects and for open-source projects (the exact terms
 are the Additional Use Grant in `LICENSE`); other production use needs a commercial license from Endpoint Systems:
 <https://endpointsystems.com/contact>. Each release becomes available under Apache-2.0 four years after it is
-published. Contributions are welcome under the agreement in [CONTRIBUTING.md](CONTRIBUTING.md).
+published. Contributions are welcome under the agreement in [CONTRIBUTING.md](https://github.com/phoenixmldb/phoenixlmdb/blob/main/CONTRIBUTING.md).
 
 ## Design decisions
 
@@ -164,7 +164,7 @@ One writer process plus any number of read-only reader processes (`ManagedKvEngi
 - A second writer, or a second open of the same path in one process, throws `KvDatabaseInUseException`.
 - Through the PhoenixmlDb adapter, use `ManagedStorageOptions { ReadOnly = true }`; `IsReadOnly` then reports `true`.
 - Read-only engines cannot write, create databases or `CopyTo`. If the lock directory is unusable the reader runs lockless (safe only with no writer).
-- Limits: 128 reader processes. Exercised on Linux, Windows and macOS by the cross-process tests (separate writer and reader processes). Protocol details: [docs/commit-protocol.md](docs/commit-protocol.md).
+- Limits: 128 reader processes. Exercised on Linux, Windows and macOS by the cross-process tests (separate writer and reader processes). Protocol details: [docs/commit-protocol.md](https://github.com/phoenixmldb/phoenixlmdb/blob/main/docs/commit-protocol.md).
 
 ## PhoenixmlDb adapter
 

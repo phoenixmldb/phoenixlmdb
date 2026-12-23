@@ -6,17 +6,24 @@ minor versions; a change of the on-disk format is always listed here.
 
 ## [Unreleased]
 
+### Criteria for 1.0
+
+- The adapter has run as the storage engine of a PhoenixmlDb host through a real soak.
+- The on-disk format and the public API have survived real use without a breaking change.
+- A compatibility test opens files written by every earlier release.
+
+## [0.2.0] - 2026-12-22
+
 ### Added
 
 - `ManagedStorageEngine.RestoreContentsFromSnapshotAsync` (and `ManagedKvEngine.RestoreContents`) replace the contents of an
   open engine with a snapshot, in place and atomically: a failure keeps the old contents, open handles stay valid,
   readers that began earlier keep their view, and writers wait. Memory use grows with the size of the data.
 
-### Criteria for 1.0
+### Changed
 
-- The adapter has run as the storage engine of a PhoenixmlDb host through a real soak.
-- The on-disk format and the public API have survived real use without a breaking change.
-- A compatibility test opens files written by every earlier release.
+- The packages ship the BUSL-1.1 license as a `LICENSE` file; nuget.org does not accept it as a license expression.
+- The README uses absolute links, so they resolve on nuget.org.
 
 ## [0.1.0] - 2026-12-20
 

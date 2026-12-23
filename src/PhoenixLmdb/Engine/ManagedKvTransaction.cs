@@ -189,6 +189,91 @@ internal sealed class ManagedKvTransaction : IKvTransaction
         return handle;
     }
 
+    /// <summary>
+    /// Replaces the contents of every database with the databases of another committed state. Databases missing from the
+    /// source are emptied but keep their catalog entry, so handles to them stay valid. Write transactions only.
+    /// </summary>
+    internal void ReplaceContents(IPageReader source, TreeInfo sourceCatalog, CancellationToken cancellationToken)
+    {
+        EnsureWritable();
+        if (_trees is { Count: > 0 })
+            throw new InvalidOperationException("The transaction already changed a database.");
+
+        var incoming = new List<(byte[] Name, TreeInfo Tree)>();
+        if (sourceCatalog.Root >= 0)
+        {
+            var catalog = new BTreeReader(source, sourceCatalog).CreateCursor();
+            for (var ok = catalog.MoveFirst(); ok; ok = catalog.MoveNext())
+                incoming.Add((catalog.Key.ToArray(), DecodeTree(catalog.Value)));
+        }
+
+        var existing = new Dictionary<string, (byte[] Name, TreeInfo Tree)>(StringComparer.Ordinal);
+        if (_catalog.Root >= 0)
+        {
+            var catalog = new BTreeReader(Reader, _catalog).CreateCursor();
+            for (var ok = catalog.MoveFirst(); ok; ok = catalog.MoveNext())
+                existing[Convert.ToHexString(catalog.Key)] = (catalog.Key.ToArray(), DecodeTree(catalog.Value));
+        }
+
+        foreach (var (name, tree) in incoming)
+        {
+            if (existing.TryGetValue(Convert.ToHexString(name), out var current) && current.Tree.Duplicates != tree.Duplicates)
+            {
+                throw new InvalidOperationException(
+                    $"Database '{System.Text.Encoding.UTF8.GetString(name)}' has a different duplicate-values setting in the snapshot.");
+            }
+        }
+
+        var sink = new PageSink(_pages!);
+        var result = new Dictionary<string, (byte[] Name, TreeInfo Tree)>(StringComparer.Ordinal);
+        foreach (var (name, tree) in incoming)
+        {
+            var entries = ReadEntries(source, tree, cancellationToken);
+            result[Convert.ToHexString(name)] = (name, BTreeBuilder.Build(sink, entries, tree.Duplicates));
+        }
+
+        foreach (var (key, (name, tree)) in existing)
+        {
+            _writer!.FreeTree(tree);
+            result.TryAdd(key, (name, TreeInfo.Empty(tree.Duplicates)));
+        }
+
+        foreach (var (name, tree) in result.Values)
+            _catalog = _writer!.Put(_catalog, name, EncodeTree(tree));
+    }
+
+    private static IEnumerable<KeyValuePair<byte[], byte[]>> ReadEntries(IPageReader source, TreeInfo tree, CancellationToken cancellationToken)
+    {
+        if (tree.Root < 0)
+            yield break;
+
+        var cursor = new BTreeReader(source, tree).CreateCursor();
+        var n = 0;
+        for (var ok = cursor.MoveFirst(); ok; ok = cursor.MoveNext())
+        {
+            if ((++n & 1023) == 0)
+                cancellationToken.ThrowIfCancellationRequested();
+            yield return new KeyValuePair<byte[], byte[]>(cursor.Key.ToArray(), cursor.Value.ToArray());
+        }
+    }
+
+    /// <summary>Lets the bulk builder write pages into this transaction's dirty set.</summary>
+    private sealed class PageSink(WritePages pages) : IPageWriter
+    {
+        public int PageSize => pages.PageSize;
+
+        public ReadOnlyMemory<byte> ReadPage(long pageNumber) => pages.ReadPage(pageNumber);
+
+        public long Allocate() => pages.Allocate();
+
+        public void WritePage(long pageNumber, ReadOnlySpan<byte> page)
+        {
+            var buffer = pages.Rent();
+            page.CopyTo(buffer);
+            pages.Write(pageNumber, buffer);
+        }
+    }
+
     internal ManagedKvEngine.Snapshot Snapshot => _snapshot;
 
     /// <summary>Looks a database up in the catalog without creating it.</summary>

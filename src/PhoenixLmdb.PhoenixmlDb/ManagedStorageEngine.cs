@@ -163,6 +163,22 @@ public sealed class ManagedStorageEngine : IStorageEngine
         }
     }
 
+    /// <summary>
+    /// Replaces the contents of this open engine with a snapshot produced by <see cref="SnapshotAsync"/>, without closing it.
+    /// Atomic: on failure the engine keeps its previous contents. Open database handles stay valid, readers that began
+    /// earlier keep their view, and writers wait.
+    /// </summary>
+    /// <param name="snapshot">The snapshot to restore.</param>
+    /// <param name="cancellationToken">Cancels the restore; the engine is left unchanged.</param>
+    /// <exception cref="InvalidDataException">The stream is not a PhoenixLmdb snapshot.</exception>
+    /// <exception cref="NotSupportedException">The engine is read-only.</exception>
+    public Task RestoreContentsFromSnapshotAsync(Stream snapshot, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        cancellationToken.ThrowIfCancellationRequested();
+        return Task.Run(() => _engine.RestoreContents(snapshot, cancellationToken), cancellationToken);
+    }
+
     /// <summary>Disposes the underlying engine.</summary>
     public void Dispose() => _engine.Dispose();
 

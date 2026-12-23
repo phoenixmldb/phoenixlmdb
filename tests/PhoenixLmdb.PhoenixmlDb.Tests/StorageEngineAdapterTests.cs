@@ -191,6 +191,134 @@ public sealed class StorageEngineAdapterTests : IDisposable
         }
     }
 
+    private static void Fill(ManagedStorageEngine engine, string tag, int count)
+    {
+        var docs = engine.OpenDatabase("docs");
+        var tags = engine.OpenDatabase("tags", new DatabaseOptions { AllowDuplicates = true });
+        using var tx = engine.BeginTransaction(TransactionMode.Write);
+        for (var i = 0; i < count; i++)
+        {
+            tx.Put(docs, Index(i), i % 50 == 0 ? new byte[9000] : B(tag + i));
+            tx.Put(tags, B("t" + (i % 7)), B(tag + i));
+        }
+
+        tx.Commit();
+    }
+
+    private static Dictionary<string, string> Dump(ManagedStorageEngine engine, string name, DatabaseOptions? options = null)
+    {
+        var db = engine.OpenDatabase(name, options);
+        var all = new Dictionary<string, string>();
+        using var tx = engine.BeginTransaction();
+        using var cursor = tx.CreateCursor(db);
+        for (var ok = cursor.MoveFirst(); ok; ok = cursor.MoveNext())
+            all[Convert.ToHexString(cursor.Current.Key.Span) + "/" + Convert.ToHexString(cursor.Current.Value.Span)] = "";
+        return all;
+    }
+
+    [Fact]
+    public async Task Restore_into_open_engine_replaces_contents_and_keeps_handles()
+    {
+        using var source = ManagedStorageEngine.OpenInMemory();
+        Fill(source, "a", 600);
+        using var snapshot = new MemoryStream();
+        await source.SnapshotAsync(snapshot);
+
+        var path = Path.Combine(_dir, "target.plmdb");
+        var target = ManagedStorageEngine.Open(path);
+        try
+        {
+            Fill(target, "old", 900);
+            var extra = target.OpenDatabase("extra");
+            using (var tx = target.BeginTransaction(TransactionMode.Write))
+            {
+                tx.Put(extra, B("x"), B("y"));
+                tx.Commit();
+            }
+
+            var docs = target.OpenDatabase("docs");
+            snapshot.Position = 0;
+            await target.RestoreContentsFromSnapshotAsync(snapshot);
+
+            Assert.Equal(Dump(source, "docs"), Dump(target, "docs"));
+            Assert.Equal(Dump(source, "tags", new DatabaseOptions { AllowDuplicates = true }),
+                Dump(target, "tags", new DatabaseOptions { AllowDuplicates = true }));
+            Assert.Empty(Dump(target, "extra"));
+
+            // A handle taken before the restore still works, for reads and writes, and the file reopens cleanly.
+            using (var tx = target.BeginTransaction(TransactionMode.Write))
+            {
+                Assert.True(tx.TryGet(docs, Index(599), out var v));
+                Assert.Equal(B("a599"), v.ToArray());
+                tx.Put(docs, Index(10_000), B("after"));
+                tx.Commit();
+            }
+        }
+        finally
+        {
+            target.Dispose();
+        }
+
+        using var reopened = ManagedStorageEngine.Open(path);
+        var after = Dump(reopened, "docs");
+        Assert.Equal(601, after.Count);
+    }
+
+    [Fact]
+    public async Task A_refused_restore_leaves_the_engine_unchanged()
+    {
+        using var target = ManagedStorageEngine.OpenInMemory();
+        Fill(target, "keep", 300);
+        var before = Dump(target, "docs");
+
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            target.RestoreContentsFromSnapshotAsync(new MemoryStream(new byte[10_000])));
+
+        // The snapshot's "tags" has no duplicates, but the target's does: the restore refuses and changes nothing.
+        using var source = ManagedStorageEngine.OpenInMemory();
+        var plain = source.OpenDatabase("tags");
+        using (var tx = source.BeginTransaction(TransactionMode.Write))
+        {
+            tx.Put(plain, B("k"), B("v"));
+            tx.Commit();
+        }
+
+        using var snapshot = new MemoryStream();
+        await source.SnapshotAsync(snapshot);
+        snapshot.Position = 0;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => target.RestoreContentsFromSnapshotAsync(snapshot));
+
+        Assert.Equal(before, Dump(target, "docs"));
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            target.RestoreContentsFromSnapshotAsync(new MemoryStream(), cts.Token));
+        Assert.Equal(before, Dump(target, "docs"));
+    }
+
+    [Fact]
+    public async Task A_reader_open_across_a_restore_keeps_its_view()
+    {
+        using var source = ManagedStorageEngine.OpenInMemory();
+        Fill(source, "new", 200);
+        using var snapshot = new MemoryStream();
+        await source.SnapshotAsync(snapshot);
+        snapshot.Position = 0;
+
+        using var target = ManagedStorageEngine.OpenInMemory();
+        Fill(target, "old", 200);
+        var docs = target.OpenDatabase("docs");
+
+        using var reader = target.BeginTransaction();
+        await target.RestoreContentsFromSnapshotAsync(snapshot);
+
+        Assert.True(reader.TryGet(docs, Index(1), out var seen));
+        Assert.Equal(B("old1"), seen.ToArray());
+        using var fresh = target.BeginTransaction();
+        Assert.True(fresh.TryGet(docs, Index(1), out var now));
+        Assert.Equal(B("new1"), now.ToArray());
+    }
+
     [Fact]
     public void Statistics_count_pages_and_overflow()
     {

@@ -371,6 +371,38 @@ internal sealed class BTreeWriter(WritePages pages)
         return order != 0 || !dups ? order : payload.SequenceCompareTo(value);
     }
 
+    /// <summary>Frees every page of the tree, including overflow chains. The tree must not be used afterwards.</summary>
+    public void FreeTree(TreeInfo info)
+    {
+        if (info.Root >= 0)
+            FreeSubtree(info.Root, 1, info.Height);
+    }
+
+    private void FreeSubtree(long page, int level, int height)
+    {
+        var data = pages.ReadPage(page).Span;
+        var count = PageFormat.Count(data);
+        if (level == height)
+        {
+            for (var i = 0; i < count; i++)
+                FreeLeafValue(data, i);
+        }
+        else
+        {
+            var children = new long[count];
+            for (var i = 0; i < count; i++)
+            {
+                PageFormat.ReadBranchCell(data, i, out _, out _, out var child);
+                children[i] = child;
+            }
+
+            foreach (var child in children)
+                FreeSubtree(child, level + 1, height);
+        }
+
+        pages.Free(page);
+    }
+
     private void FreeLeafValue(ReadOnlySpan<byte> page, int index)
     {
         PageFormat.ReadLeafCell(page, index, out _, out var flags, out _, out var payload);

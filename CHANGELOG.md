@@ -6,6 +6,12 @@ minor versions; a change of the on-disk format is always listed here.
 
 ## [Unreleased]
 
+### Added
+
+- `ManagedStorageEngine.RestoreContentsFromSnapshotAsync` (and `ManagedKvEngine.RestoreContents`) replace the contents of an
+  open engine with a snapshot, in place and atomically: a failure keeps the old contents, open handles stay valid,
+  readers that began earlier keep their view, and writers wait. Memory use grows with the size of the data.
+
 ### Criteria for 1.0
 
 - The adapter has run as the storage engine of a PhoenixmlDb host through a real soak.

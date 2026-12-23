@@ -18,6 +18,9 @@ internal sealed partial class FilePageStore : IPageWriter, IPageFile, IRefreshab
     private readonly CachedPage?[] _slots;
     private readonly int _slotMask;
     private readonly Queue<long> _clock = new();
+
+    // ConcurrentDictionary.Count and .Keys take every internal lock; writers hold _gate, so count entries here.
+    private int _cacheCount;
     private readonly List<ReadOnlyMemory<byte>> _gather = [];
     private long _pageCount;
 
@@ -121,7 +124,7 @@ internal sealed partial class FilePageStore : IPageWriter, IPageFile, IRefreshab
 
             RandomAccess.SetLength(_handle, pageCount * PageSize);
             _pageCount = pageCount;
-            foreach (var number in _cache.Keys)
+            foreach (var (number, _) in _cache)
             {
                 if (number >= pageCount)
                     CacheRemove(number);
@@ -208,6 +211,7 @@ internal sealed partial class FilePageStore : IPageWriter, IPageFile, IRefreshab
         lock (_gate)
         {
             _cache.Clear();
+            _cacheCount = 0;
             Array.Clear(_slots);
             _clock.Clear();
         }
@@ -288,11 +292,11 @@ internal sealed partial class FilePageStore : IPageWriter, IPageFile, IRefreshab
         if (_clock.Count > 2 * _capacity)
         {
             _clock.Clear();
-            foreach (var key in _cache.Keys)
+            foreach (var (key, _) in _cache)
                 _clock.Enqueue(key);
         }
 
-        while (_cache.Count > _capacity && _clock.TryDequeue(out var page))
+        while (_cacheCount > _capacity && _clock.TryDequeue(out var page))
         {
             if (!_cache.TryGetValue(page, out var entry))
                 continue;
@@ -314,13 +318,16 @@ internal sealed partial class FilePageStore : IPageWriter, IPageFile, IRefreshab
     private void CacheSet(long number, byte[] data)
     {
         var entry = new CachedPage(number, data);
+        if (!_cache.TryGetValue(number, out _))
+            _cacheCount++;
         _cache[number] = entry;
         Volatile.Write(ref _slots[(int)number & _slotMask], entry);
     }
 
     private void CacheRemove(long number)
     {
-        _cache.TryRemove(number, out _);
+        if (_cache.TryRemove(number, out _))
+            _cacheCount--;
         ref var slot = ref _slots[(int)number & _slotMask];
         if (slot is not null && slot.Number == number)
             Volatile.Write(ref slot, null);

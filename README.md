@@ -4,7 +4,7 @@ A managed (C#, NativeAOT-friendly) ordered key-value storage engine intended to 
 behind PhoenixmlDb's storage layer. It is fully durable (two flushes per commit), crash-safe via copy-on-write and
 atomic meta pages, and checked against LMDB with a differential fuzzer.
 
-## Status: 0.2.0
+## Status: 0.2.1
 
 The engine is feature-complete for what PhoenixmlDb needs and is tested harder than most 0.x software: a differential
 fuzzer against LMDB, crash injection at every write and flush, cross-process stress tests, and physical power-loss tests

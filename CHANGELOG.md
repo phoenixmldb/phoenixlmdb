@@ -6,6 +6,10 @@ minor versions; a change of the on-disk format is always listed here.
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-23
+
+The on-disk format is unchanged from 0.2.0.
+
 ### Changed
 
 - Many small commits are about 4x faster when syncs are cheap: the page cache no longer takes every lock of a
@@ -74,5 +78,7 @@ adapter) and `PhoenixLmdb.Raft` (a durable Raft log).
   that a cursor's `Delete` followed by `MoveNext` restarted at the first entry (fixed before this release; the cursor now
   continues from where the entry stood, as LMDB's does).
 
-[Unreleased]: https://github.com/phoenixmldb/phoenixlmdb/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/phoenixmldb/phoenixlmdb/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/phoenixmldb/phoenixlmdb/releases/tag/v0.2.1
+[0.2.0]: https://github.com/phoenixmldb/phoenixlmdb/releases/tag/v0.2.0
 [0.1.0]: https://github.com/phoenixmldb/phoenixlmdb/releases/tag/v0.1.0

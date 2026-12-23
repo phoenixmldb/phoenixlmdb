@@ -9,7 +9,7 @@
 
   <!-- Package identity and metadata shared by the three shipped libraries. -->
   <PropertyGroup>
-    <Version>0.2.0</Version>
+    <Version>0.2.1</Version>
     <PackageProjectUrl>https://github.com/phoenixmldb/phoenixlmdb</PackageProjectUrl>
     <RepositoryUrl>https://github.com/phoenixmldb/phoenixlmdb</RepositoryUrl>
     <PackageIcon>icon.png</PackageIcon>

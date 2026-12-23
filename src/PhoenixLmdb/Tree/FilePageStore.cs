@@ -136,6 +136,19 @@ internal sealed partial class FilePageStore : IPageWriter, IPageFile, IRefreshab
     public bool AdoptsWrittenBuffers => true;
 
     /// <inheritdoc/>
+    public byte[]? TakeCachedBuffer(long pageNumber)
+    {
+        lock (_gate)
+        {
+            if (!_cache.TryGetValue(pageNumber, out var entry))
+                return null;
+
+            CacheRemove(pageNumber);
+            return entry.Data;
+        }
+    }
+
+    /// <inheritdoc/>
     public void WritePageBuffers(long firstPage, IReadOnlyList<byte[]> pages)
     {
         if (pages.Count == 0)

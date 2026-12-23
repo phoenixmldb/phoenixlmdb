@@ -35,6 +35,12 @@ internal interface IPageFile : IPageReader, IDisposable
             WritePage(firstPage + i, pages[i]);
     }
 
+    /// <summary>
+    /// Removes a page from the store's cache and hands its buffer to the caller for reuse, or returns null when it is
+    /// not cached. Callers guarantee that no snapshot can read <paramref name="pageNumber"/>, so nobody holds the buffer.
+    /// </summary>
+    byte[]? TakeCachedBuffer(long pageNumber) => null;
+
     /// <summary>Makes every earlier write durable; returns only once the data has reached stable storage.</summary>
     void Flush();
 

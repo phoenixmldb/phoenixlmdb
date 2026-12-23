@@ -6,12 +6,14 @@ namespace PhoenixLmdb.Tree;
 /// A page written by this transaction was never visible to any snapshot, so it can be rewritten or
 /// recycled at once; a committed page can only be queued for freeing.
 /// </summary>
-internal sealed class WritePages(IPageReader committed, long nextPage, IEnumerable<long> reusable, PagePool? pool = null) : IPageReader
+internal sealed class WritePages(
+    IPageReader committed, long nextPage, IEnumerable<long> reusable, PagePool? pool = null, Func<long, byte[]?>? takeCached = null) : IPageReader
 {
     private readonly Dictionary<long, byte[]> _dirty = [];
     // Reusable pages sorted ascending and consumed by cursor, plus a min-heap for pages this transaction freed.
     private readonly long[] _reusable = SortedCopy(reusable);
     private int _cursor;
+    private int _harvest;
     private readonly PriorityQueue<long, long> _returned = new();
 
     private static long[] SortedCopy(IEnumerable<long> source)
@@ -67,7 +69,29 @@ internal sealed class WritePages(IPageReader committed, long nextPage, IEnumerab
         _dirty.TryGetValue(pageNumber, out var page) ? page : committed.ReadPage(pageNumber);
 
     /// <summary>A page-sized buffer with unspecified contents; the caller must overwrite all of it.</summary>
-    public byte[] Rent() => pool?.Rent() ?? GC.AllocateUninitializedArray<byte>(PageSize);
+    public byte[] Rent()
+    {
+        if (pool is null)
+            return GC.AllocateUninitializedArray<byte>(PageSize);
+
+        if (pool.TryRent(out var page))
+            return page;
+
+        // A reusable page is visible to no snapshot, so its cached buffer has no readers and can become a new page.
+        if (takeCached is not null)
+        {
+            _harvest = Math.Max(_harvest, _cursor);
+            for (var probes = 0; probes < MaxHarvestProbes && _harvest < _reusable.Length; probes++)
+            {
+                if (takeCached(_reusable[_harvest++]) is { } recycled)
+                    return recycled;
+            }
+        }
+
+        return pool.Rent();
+    }
+
+    private const int MaxHarvestProbes = 16;
 
     /// <summary>Gives back a buffer from <see cref="Rent"/> that was never written to this object.</summary>
     public void Return(byte[] page) => pool?.Return(page);

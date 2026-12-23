@@ -11,6 +11,8 @@ minor versions; a change of the on-disk format is always listed here.
 - Many small commits are about 4x faster when syncs are cheap: the page cache no longer takes every lock of a
   `ConcurrentDictionary` (`Count`, `Keys`) on each eviction check. 10k one-document commits through PhoenixmlDb on tmpfs
   went from 987 ms to 225 ms (LMDB: 135 ms); on a disk where each sync costs milliseconds the gap was already closed.
+- Write transactions reuse the cached buffers of pages no snapshot can see instead of allocating new ones, cutting
+  allocation per one-document commit by about 28% (1210 to 871 MiB per 10k commits; LMDB: 627 MiB).
 
 ### Criteria for 1.0
 

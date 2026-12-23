@@ -203,7 +203,7 @@ public sealed partial class ManagedKvEngine : IKvEngine
                 floor = Math.Min(floor, external);
 
             var reusable = _pending.Where(e => e.TxnId <= floor).SelectMany(e => e.Pages);
-            return new ManagedKvTransaction(this, snapshot, new WritePages(_file, _nextPage, reusable, _pagePool), floor);
+            return new ManagedKvTransaction(this, snapshot, new WritePages(_file, _nextPage, reusable, _pagePool, _file.TakeCachedBuffer), floor);
         }
         catch
         {

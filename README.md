@@ -187,36 +187,46 @@ PHOENIXLMDB_BENCH_DIR=~/.cache/plmdb-bench dotnet run -c Release -f net10.0 --pr
 
 ### Results
 
-Managed vs. Lightning (LMDB), Linux NVMe, 100k entries, both engines fully durable, BenchmarkDotNet `--job short`.
-The disk is noisy; treat anything within ~15% as a tie. Ratio is Managed / Lightning, so below 1.0 means Managed is
-faster. **Update this table whenever the engine changes** (last run: 2026-12-18; reads re-measured after the page-cache fast path).
+Managed vs. Lightning (LMDB), Linux NVMe, 100k entries (16-byte keys, 100-byte values), both engines fully durable,
+BenchmarkDotNet `--job short`. The disk is noisy; treat anything within ~15% as a tie. Ratio is Managed / Lightning,
+so below 1.0 means Managed is faster. Writes are shown twice: with the default JIT settings, and with the settings
+recommended under Tuning (`TieredPGO` off, call-counting delay 0). The two runs were done back to back, each with its
+own Lightning baseline; Lightning's column is from the default run. Reads are the same either way (BenchmarkDotNet
+has already warmed them up), so they are listed once. **Update this table whenever the engine changes**
+(last run: 2026-12-22).
 
 Regenerate with
-`PHOENIXLMDB_BENCH_DIR=<dir on the target disk> dotnet run -c Release -f net10.0 --project benchmarks/PhoenixLmdb.Benchmarks -- --filter '*' --job short`.
+`PHOENIXLMDB_BENCH_DIR=<dir on the target disk> dotnet run -c Release -f net10.0 --project benchmarks/PhoenixLmdb.Benchmarks -- --filter '*' --job short`
+(add `DOTNET_TieredPGO=0 DOTNET_TC_CallCountingDelayMs=0` for the tuned column).
 
-| Category | Managed | Lightning | Ratio |
-|---|---|---|---|
-| 100k random puts, one transaction | 68 ms | 48 ms | 1.4 |
-| 100k sequential puts | 42 ms | 31 ms | 1.3 |
-| 100k puts into a duplicate database (10k keys x 10) | 55 ms | 51 ms | 1.1 |
-| Overwrite 100k keys x 3 commits | 208 ms | 154 ms | 1.35 |
-| 200 durable single-put commits | 2.61 s | 2.48 s | 1.05 (device-bound) |
-| Churn, then 200 durable single-put commits | 2.70 s | 2.70 s | 1.0 |
-| 100k read transactions, one get each | 39 ms | 30 ms | 1.3 |
-| 100k point gets in one read transaction | 22.5 ms | 17.5 ms | 1.3 |
-| Full forward scan, 100k keys | 0.82 ms | 0.70 ms | 1.2 |
-| Duplicate-database cursor scan, 100k pairs | 0.67 ms | 0.87 ms | 0.8 |
-| 10k range seeks + 10 steps each | 3.1 ms | 2.5 ms | 1.2 |
-| 4 threads x 25k point gets | 5.2 ms | 4.5 ms | 1.15 |
+| Category | Managed (default JIT) | Managed (tuned JIT) | Lightning | Ratio (default / tuned) |
+|---|---|---|---|---|
+| 100k random puts, one transaction | 62 ms | 57 ms | 52 ms | 1.2 / 1.3 |
+| 100k sequential puts | 62 ms | 43 ms | 33 ms | 1.85 / 1.45 |
+| 100k puts into a duplicate database (10k keys x 10) | 50 ms | 52 ms | 46 ms | 1.1 / 1.2 |
+| Overwrite 100k keys x 3 commits | 164 ms | 172 ms | 140 ms | 1.2 / 1.2 |
+| 200 durable single-put commits | 2.45 s | 2.61 s | 2.63 s | 0.9 / 1.05 (device-bound) |
+| Churn, then 200 durable single-put commits | 2.70 s | 2.70 s | 2.62 s | 1.0 (device-bound; one default run hit 4.0 s on a disk stall) |
+| 100k read transactions, one get each | 25 ms | | 30 ms | 0.8 |
+| 100k point gets in one read transaction (shuffled keys) | 21.8 ms | | 17.7 ms | 1.2 |
+| Full forward scan, 100k keys | 0.78 ms | | 0.70 ms | 1.1 |
+| Duplicate-database cursor scan, 100k pairs | 0.67 ms | | 0.86 ms | 0.8 |
+| 10k range seeks + 10 steps each | 2.9 ms | | 2.6 ms | 1.1 |
+| 4 threads x 25k point gets | 5.3 ms | | 4.7 ms | 1.1 |
 
 Allocation: a read transaction costs about 100 B (Lightning: 128 B); scans allocate 800 B per run (Lightning: 304 B).
-Known gaps: puts and overwrites (1.3-1.4x). Most of the put gap is JIT warm-up in a fresh process, not steady-state
-speed: with the settings under Tuning, a warmed bulk load of 100k random puts is about 55-60 ms against Lightning's 45-50 ms.
-What remains is inherent to the design: a sampling profile of warmed overwrites shows about 38% in the tree descent
-itself (cache misses on scattered page arrays), 18% in allocating the 4 KB copy-on-write pages, 13% in key comparison and
-10% in copying pages. Skipping the cell shuffle for same-size overwrites and larger GC budgets were both tried and made no
-measurable difference. Page buffers are already recycled between write transactions (`PagePool`); storing cells
-end-aligned, so inserts move half as many bytes, could close part of the rest.
+Known gaps: puts (1.2-1.45x with the recommended settings, up to 1.85x for sequential puts with the defaults) and
+overwrites (1.2x). Most of the put gap in a fresh process is JIT warm-up, not steady-state speed: in a warmed process
+100k sequential puts take about 15 ms plus about 3 ms to commit. The shuffled point-get gap is memory-bound: a profile
+puts 89% of it in the tree descent (cache misses across 14 MB of pages), and the same gets in key order take 8.5 ms.
+A sampling profile of warmed overwrites shows about 38% in the tree descent, 18% in allocating the 4 KB copy-on-write
+pages, 13% in key comparison and 10% in copying pages.
+
+Tried without a measurable benefit, so not worth repeating: skipping the cell shuffle for same-size overwrites, larger
+GC budgets and pinned-heap page buffers, vectorizing the offset rewrite, ReadyToRun compilation (no better than the
+default JIT in a fresh process), `AggressiveOptimization` on the hot methods (faster cold, but 1.5-1.8x slower once
+warm because it forfeits profile-guided optimization), and a slotted page layout with end-aligned cells (correct,
+but no gain in BenchmarkDotNet and possibly slower for duplicate and overwrite workloads).
 
 ### Tuning
 
@@ -237,8 +247,9 @@ end-aligned, so inserts move half as many bytes, could close part of the rest.
   ```
 
   `<TieredCompilation>false</TieredCompilation>` has a similar effect (55-79 ms) at the cost of slower startup for
-  the rest of the application. NativeAOT and ReadyToRun-compiled hosts do not have this warm-up. Marking the engine's
-  methods `AggressiveOptimization` was tried and did not help, so the library does not do it.
+  the rest of the application. A ReadyToRun-compiled host measured no better than the default JIT (its precompiled code
+  is replaced by tiered recompilation just the same). Marking the engine's methods `AggressiveOptimization` was tried
+  and helped only cold starts, so the library does not do it.
 - Allocation-heavy bulk loads benefit from non-concurrent GC (`<ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>`
   or `System.GC.Concurrent=false`); the effect is modest and was not reproducible on a noisy machine. Server GC made
   no difference here.

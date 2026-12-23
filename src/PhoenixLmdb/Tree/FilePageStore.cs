@@ -157,12 +157,20 @@ internal sealed partial class FilePageStore : IPageWriter, IPageFile, IRefreshab
         lock (_gate)
         {
             ArgumentOutOfRangeException.ThrowIfNegative(firstPage);
-            _gather.Clear();
-            foreach (var page in pages)
-                _gather.Add(page);
+            if (pages.Count == 1)
+            {
+                RandomAccess.Write(_handle, pages[0], firstPage * PageSize);
+            }
+            else
+            {
+                _gather.Clear();
+                foreach (var page in pages)
+                    _gather.Add(page);
 
-            RandomAccess.Write(_handle, _gather, firstPage * PageSize);
-            _gather.Clear();
+                RandomAccess.Write(_handle, _gather, firstPage * PageSize);
+                _gather.Clear();
+            }
+
             _pageCount = Math.Max(_pageCount, firstPage + pages.Count);
 
             for (var i = 0; i < pages.Count; i++)

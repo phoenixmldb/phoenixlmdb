@@ -93,12 +93,29 @@ internal sealed class WritePages(
 
     private const int MaxHarvestProbes = 16;
 
+    private List<byte[]>? _scratch;
+
+    /// <summary>A page-sized work buffer with unspecified contents, recycled by <see cref="Release"/>.</summary>
+    public byte[] RentScratch()
+    {
+        var buffer = pool?.Rent() ?? GC.AllocateUninitializedArray<byte>(PageSize);
+        (_scratch ??= []).Add(buffer);
+        return buffer;
+    }
+
     /// <summary>Gives back a buffer from <see cref="Rent"/> that was never written to this object.</summary>
     public void Return(byte[] page) => pool?.Return(page);
 
     /// <summary>Recycles every dirty buffer. Call once the transaction has committed or aborted.</summary>
     public void Release()
     {
+        if (_scratch is not null && pool is not null)
+        {
+            foreach (var buffer in _scratch)
+                pool.Return(buffer);
+        }
+
+        _scratch = null;
         if (pool is not null && !Adopted)
         {
             foreach (var page in _dirty.Values)

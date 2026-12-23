@@ -425,7 +425,7 @@ internal sealed class BTreeWriter(WritePages pages)
         if (pages.TryGetDirty(old) is { } dirty)
         {
             var sameFirst = index > 0 || FirstCellKept(dirty, remove, newCell, dups);
-            if (!PageEdit.TrySpliceInPlace(dirty, index, remove, newCell, _offsetScratch ??= new byte[PageSize], secondCell))
+            if (!PageEdit.TrySpliceInPlace(dirty, index, remove, newCell, _offsetScratch ??= pages.RentScratch(), secondCell))
                 return false;
 
             nodes = sameFirst ? Unchanged : [FirstNode(dirty, old, dups)];
@@ -612,7 +612,7 @@ internal sealed class BTreeWriter(WritePages pages)
         var inline = value.Length <= PageFormat.MaxInlineValue(PageSize);
         var payloadLength = inline ? value.Length : sizeof(long);
         var length = PageFormat.LeafCellFixed + key.Length + payloadLength;
-        var bytes = (_cellScratch ??= new byte[PageSize]).AsSpan(0, length);
+        var bytes = (_cellScratch ??= pages.RentScratch()).AsSpan(0, length);
         BinaryPrimitives.WriteUInt16LittleEndian(bytes, (ushort)key.Length);
         bytes[2] = inline ? PageFormat.InlineValue : PageFormat.OverflowValue;
         BinaryPrimitives.WriteInt32LittleEndian(bytes[3..], value.Length);
@@ -624,7 +624,7 @@ internal sealed class BTreeWriter(WritePages pages)
         }
         else
         {
-            var head = OverflowChain.Write(PageSize, value, pages.Allocate, pages.Write);
+            var head = OverflowChain.Write(PageSize, value, pages.Allocate, pages.Write, pages.Rent);
             BinaryPrimitives.WriteInt64LittleEndian(bytes[(PageFormat.LeafCellFixed + key.Length)..], head);
         }
 

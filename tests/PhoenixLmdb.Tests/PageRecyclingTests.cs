@@ -45,4 +45,33 @@ public sealed class PageRecyclingTests : IDisposable
             Assert.Equal($"v0-{i}-" + new string('x', 60), Encoding.ASCII.GetString(value));
         }
     }
+
+    [Fact]
+    public void Large_values_survive_overflow_pages_built_from_recycled_buffers()
+    {
+        using var engine = ManagedKvEngine.Open(Path.Combine(_dir, "data.plmdb"));
+        var db = engine.OpenDatabase("d");
+        var rng = new Random(7);
+        var expected = new Dictionary<int, byte[]>();
+
+        // Values of several pages each, rewritten repeatedly, so overflow pages are built from recycled buffers
+        // that still hold the bytes of earlier pages.
+        for (var round = 0; round < 60; round++)
+        {
+            using var tx = engine.BeginTransaction(KvTransactionMode.Write);
+            var id = rng.Next(20);
+            var value = new byte[rng.Next(5000, 30000)];
+            rng.NextBytes(value);
+            tx.Put(db, Bytes($"big{id:D3}"), value);
+            tx.Commit();
+            expected[id] = value;
+        }
+
+        using var read = engine.BeginTransaction(KvTransactionMode.Read);
+        foreach (var (id, value) in expected)
+        {
+            Assert.True(read.TryGet(db, Bytes($"big{id:D3}"), out var actual));
+            Assert.True(value.AsSpan().SequenceEqual(actual));
+        }
+    }
 }

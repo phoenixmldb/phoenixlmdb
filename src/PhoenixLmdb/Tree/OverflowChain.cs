@@ -8,7 +8,7 @@ internal static class OverflowChain
     public static int ChunkSize(int pageSize) => pageSize - PageFormat.OverflowHeaderSize;
 
     /// <summary>Writes <paramref name="data"/> as a chain and returns the first page. <paramref name="data"/> must not be empty.</summary>
-    public static long Write(int pageSize, ReadOnlySpan<byte> data, Func<long> allocate, Action<long, byte[]> write)
+    public static long Write(int pageSize, ReadOnlySpan<byte> data, Func<long> allocate, Action<long, byte[]> write, Func<byte[]>? rent = null)
     {
         var chunk = ChunkSize(pageSize);
         var count = (data.Length + chunk - 1) / chunk;
@@ -18,7 +18,8 @@ internal static class OverflowChain
 
         for (var i = 0; i < count; i++)
         {
-            var page = new byte[pageSize];
+            var page = rent?.Invoke() ?? new byte[pageSize];
+            Array.Clear(page);
             PageFormat.WriteHeader(page, PageFormat.Overflow, 0);
             BinaryPrimitives.WriteInt64LittleEndian(page.AsSpan(PageFormat.HeaderSize), i + 1 < count ? numbers[i + 1] : PageFormat.NoPage);
             var start = i * chunk;

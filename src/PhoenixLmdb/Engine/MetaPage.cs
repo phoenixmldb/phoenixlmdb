@@ -18,6 +18,15 @@ internal readonly record struct MetaPage(long TxnId, TreeInfo Catalog, long Next
     public byte[] Encode(int pageSize)
     {
         var page = new byte[pageSize];
+        Encode(page);
+        return page;
+    }
+
+    /// <summary>Encodes into <paramref name="page"/>, which holds exactly one page and is overwritten entirely.</summary>
+    public void Encode(byte[] page)
+    {
+        var pageSize = page.Length;
+        Array.Clear(page);
         PageFormat.WriteHeader(page, PageFormat.Meta, 0);
         var body = page.AsSpan(BodyOffset);
         BinaryPrimitives.WriteUInt64LittleEndian(body, Magic);
@@ -31,7 +40,6 @@ internal readonly record struct MetaPage(long TxnId, TreeInfo Catalog, long Next
         BinaryPrimitives.WriteInt64LittleEndian(body[52..], FreeListHead);
         BinaryPrimitives.WriteInt32LittleEndian(body[60..], FreeListLength);
         PageFormat.Seal(page);
-        return page;
     }
 
     /// <summary>Returns false for anything that is not an intact meta page for this page size.</summary>

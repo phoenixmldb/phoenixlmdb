@@ -372,14 +372,17 @@ public sealed partial class ManagedKvEngine : IKvEngine
                         newFreeListPages.Add(page);
                         return page;
                     },
-                    pages.Write);
+                    pages.Write,
+                    pages.Rent);
             }
 
             WriteDirty(pages);
             _file.Flush();
 
             var meta = new MetaPage(txnId, catalog, pages.NextPage, head, length);
-            _file.WritePage(MetaPage.SlotFor(txnId), meta.Encode(pages.PageSize));
+            var metaPage = _metaScratch ??= new byte[pages.PageSize];
+            meta.Encode(metaPage);
+            _file.WritePage(MetaPage.SlotFor(txnId), metaPage);
             _file.Flush();
             _file.Truncate(pages.NextPage);
 
@@ -399,6 +402,9 @@ public sealed partial class ManagedKvEngine : IKvEngine
     private const int MaxRunPages = 256;
 
     private readonly PagePool _pagePool;
+
+    // Commits run under the writer lock, and the file store copies or writes the span synchronously.
+    private byte[]? _metaScratch;
 
     /// <summary>Seals dirty pages and writes them in page order, merging consecutive page numbers into one write.</summary>
     private void WriteDirty(WritePages pages)

@@ -6,6 +6,12 @@ minor versions; a change of the on-disk format is always listed here.
 
 ## [Unreleased]
 
+### Changed
+
+- Many small commits are about 4x faster when syncs are cheap: the page cache no longer takes every lock of a
+  `ConcurrentDictionary` (`Count`, `Keys`) on each eviction check. 10k one-document commits through PhoenixmlDb on tmpfs
+  went from 987 ms to 225 ms (LMDB: 135 ms); on a disk where each sync costs milliseconds the gap was already closed.
+
 ### Criteria for 1.0
 
 - The adapter has run as the storage engine of a PhoenixmlDb host through a real soak.
